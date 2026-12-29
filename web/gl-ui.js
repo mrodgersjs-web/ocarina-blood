@@ -12,64 +12,136 @@ const CONTEXT_LABELS = ['', 'ROLL', 'ATTACK', 'CHECK', 'SPEAK', 'OPEN', 'CLIMB',
 
 function zoneSilhouetteSvg(zoneId, tel) {
   const meta = ZONE_DATA.meta[zoneId] || ZONE_DATA.meta[0];
+  const name = (ZONE_DATA.zoneNames[zoneId] || 'HYRULE').toUpperCase();
   const minX = meta.min_x_dm / 10, maxX = meta.max_x_dm / 10;
   const minZ = meta.min_z_dm / 10, maxZ = meta.max_z_dm / 10;
-  const W = 100, H = 100;
+  const W = 100, H = 88;
   const spanX = Math.max(1, maxX - minX);
   const spanZ = Math.max(1, maxZ - minZ);
   const px = tel ? tel.link_x : 0;
   const pz = tel ? tel.link_z : 0;
-  const nx = ((px - minX) / spanX) * W;
-  const ny = ((pz - minZ) / spanZ) * H;
+  const nx = 6 + ((px - minX) / spanX) * (W - 12);
+  const ny = 12 + ((pz - minZ) / spanZ) * (H - 12);
   const yaw = tel ? ((tel.link_yaw_u16 >>> 0) / 65536) * 360 : 0;
   const isDungeon = zoneId >= 21 && zoneId <= 32;
+  const palette = {
+    forest: ['#14351f', '#7fd08a'], town: ['#1d2a42', '#d6b04f'], desert: ['#3c2d18', '#f0c06a'],
+    snow: ['#1a3350', '#b8e3ff'], lava: ['#2a1512', '#ff8a3a'], cave: ['#1d2030', '#b79ce8'],
+  };
+  let theme = 'forest';
+  if (zoneId === 3 || zoneId === 4 || zoneId === 13 || zoneId === 16 || zoneId === 20) theme = 'forest';
+  if (zoneId === 5 || zoneId === 6 || zoneId === 7 || zoneId === 8 || zoneId === 9) theme = 'town';
+  if (zoneId === 17 || zoneId === 18 || zoneId === 19 || zoneId === 20) theme = 'desert';
+  if (zoneId === 14 || zoneId === 15 || zoneId === 24) theme = 'snow';
+  if (zoneId === 10 || zoneId === 12 || zoneId === 27 || zoneId === 32) theme = 'lava';
+  if (isDungeon) theme = zoneId === 27 || zoneId === 32 ? 'lava' : zoneId === 24 ? 'snow' : (zoneId === 21 || zoneId === 26 ? 'forest' : 'cave');
+  const bg = palette[theme][0], stroke = palette[theme][1];
   let shapes = '';
+  // Header plaque with zone name
+  shapes += `<rect x="1" y="1" width="98" height="11" rx="3" fill="#07111f" stroke="#cba64d" stroke-width="0.8"/>`;
+  shapes += `<text x="50" y="8.2" text-anchor="middle" font-size="5.6" font-family="Helvetica,Arial,sans-serif" font-weight="700" letter-spacing="0.5" fill="#ffe6a6">${name}</text>`;
   if (isDungeon) {
-    shapes += '<rect x="18" y="18" width="64" height="64" rx="8" fill="#1d2c49" stroke="#c8a44e" stroke-width="2.5"/>';
-    shapes += '<rect x="38" y="38" width="24" height="24" rx="3" fill="#274169" stroke="#8fb6e8" stroke-width="1.5"/>';
-    shapes += '<circle cx="26" cy="50" r="4" fill="#e8c04e"/><circle cx="74" cy="30" r="4" fill="#d94f44"/><circle cx="74" cy="70" r="4" fill="#7ad0ff"/>';
-    if (tel && tel.compass) shapes += '<text x="50" y="86" text-anchor="middle" font-size="9" fill="#ffd86a">N</text>';
+    // room silhouette: central chamber + side wings + corridor
+    shapes += `<rect x="2" y="12" width="96" height="86" rx="4" fill="#071322" stroke="#cba64d" stroke-width="1"/>`;
+    shapes += `<path d="M28 22 H72 V42 H88 V60 H72 V78 H28 V60 H12 V42 H28 Z" fill="${bg}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>`;
+    shapes += `<rect x="42" y="34" width="16" height="28" rx="2" fill="#0d2036" stroke="#8fb6e8" stroke-width="1"/>`;
+    shapes += `<circle cx="50" cy="48" r="2.4" fill="${stroke}"/>`;
+    // boss / map / compass / chest markers
+    const cx = 50, cy = 68;
+    shapes += `<g transform="translate(${cx} ${cy})"><circle r="5" fill="#3a1420" stroke="#e25656" stroke-width="1.2"/><path d="M-2.6 -1 L2.6 -1 M-1.2 -1 L-1.2 2.4 M1.2 -1 L1.2 2.4" stroke="#ffd8d8" stroke-width="1" fill="none"/></g>`;
+    if (tel && tel.compass) shapes += `<g transform="translate(86 22)"><circle r="6" fill="#0c1c33" stroke="#ffd86a" stroke-width="1.2"/><path d="M0 -4.5 L1.6 0 L0 4.5 L-1.6 0 Z" fill="#ffd86a"/><text x="0" y="0.6" text-anchor="middle" font-size="3.2" fill="#12233a" font-weight="700">N</text></g>`;
+    if (tel && tel.dungeon_map) shapes += `<g transform="translate(14 46)"><rect x="-5" y="-4" width="10" height="8" rx="1.5" fill="#4a2f1b" stroke="#ffd86a" stroke-width="1.1"/><path d="M-5 -1 H5" stroke="#ffd86a" stroke-width="1.1"/></g>`;
+    if (tel && tel.boss_key) shapes += `<g transform="translate(14 70)"><path d="M0 -5 L4.4 0 L4.4 4 L0 5.6 L-4.4 4 L-4.4 0 Z" fill="#e8c552" stroke="#fff2b0" stroke-width="0.8"/><text x="0" y="2.4" text-anchor="middle" font-size="5" font-weight="800" fill="#4a2f10">K</text></g>`;
+    shapes += `<circle cx="22" cy="22" r="2.6" fill="#f1c84b"/><circle cx="78" cy="22" r="2.6" fill="#f1c84b"/><circle cx="22" cy="78" r="2.6" fill="#f1c84b"/><circle cx="78" cy="78" r="2.6" fill="#f1c84b"/>`;
   } else {
-    const rx = 36 + (meta.max_x_dm - meta.min_x_dm) / 30;
-    shapes += `<rect x="6" y="6" width="88" height="88" rx="${Math.min(30, rx)}" fill="#13261b" stroke="#7fd08a" stroke-width="2.5"/>`;
-    const slabs = (ZONE_DATA.slabs || []).filter((s) => s.zone_id === zoneId);
-    for (const s of slabs) {
-      const x = ((s.min_x_dm / 10 - minX) / spanX) * W;
-      const y = ((s.min_z_dm / 10 - minZ) / spanZ) * H;
-      const w = Math.max(2, ((s.max_x_dm - s.min_x_dm) / 10 / spanX) * W);
-      const h = Math.max(2, ((s.max_z_dm - s.min_z_dm) / 10 / spanZ) * H);
-      const col = s.pat === 'PAT_SAND' ? '#d7a75c' : s.pat === 'PAT_WOOD' ? '#a06d39' : '#93a7a1';
-      shapes += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${col}" opacity="0.75"/>`;
+    shapes += `<rect x="2" y="12" width="96" height="86" rx="5" fill="#071322" stroke="#cba64d" stroke-width="1"/>`;
+    // organic zone silhouette outline (deterministic per zone)
+    const cx = 50, cy = 55;
+    const rx = Math.min(44, 18 + (maxX - minX) / 5.5);
+    const ry = Math.min(40, 16 + (maxZ - minZ) / 5.5);
+    const pts = [];
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const bump = 1 + 0.10 * Math.sin(a * 3 + zoneId) + 0.06 * Math.sin(a * 5 + zoneId * 2.3);
+      pts.push(`${(cx + Math.cos(a) * rx * bump).toFixed(1)},${(cy + Math.sin(a) * ry * bump).toFixed(1)}`);
     }
+    shapes += `<polygon points="${pts.join(' ')}" fill="${bg}" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round"/>`;
+    // water bodies inside silhouette
     const waters = (ZONE_DATA.waters || []).filter((w) => w.zone_id === zoneId);
-    for (const w of waters) {
-      const x = ((w.min_x_dm / 10 - minX) / spanX) * W;
-      const y = ((w.min_z_dm / 10 - minZ) / spanZ) * H;
-      const ww = Math.max(2, ((w.max_x_dm - w.min_x_dm) / 10 / spanX) * W);
-      const hh = Math.max(2, ((w.max_z_dm - w.min_z_dm) / 10 / spanZ) * H);
-      const col = w.kind === 'VOL_LAVA' ? '#e2521b' : '#2f7fd4';
-      shapes += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${ww.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${col}" opacity="0.8"/>`;
+    for (const w of waters.slice(0, 4)) {
+      const x = 6 + ((w.min_x_dm / 10 - minX) / spanX) * (W - 12);
+      const y = 12 + ((w.min_z_dm / 10 - minZ) / spanZ) * (H - 12);
+      const ww = Math.max(3, ((w.max_x_dm - w.min_x_dm) / 10 / spanX) * (W - 12));
+      const hh = Math.max(3, ((w.max_z_dm - w.min_z_dm) / 10 / spanZ) * (H - 12));
+      const wcol = w.kind === 'VOL_LAVA' ? '#e6521f' : (zoneId === 14 || zoneId === 15 || zoneId === 24 ? '#7fd9ff' : '#2f7fd4');
+      shapes += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${ww.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${wcol}" opacity="0.82"/>`;
     }
-    const portals = (ZONE_DATA.portals || []).filter((p) => p.zone_id === zoneId);
-    for (const p of portals) {
-      const cx = ((p.min_x_dm + p.max_x_dm) / 20 - minX) / spanX * W;
-      const cy = ((p.min_z_dm + p.max_z_dm) / 20 - minZ) / spanZ * H;
-      shapes += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.4" fill="#f1c84b"/>`;
+    // roads (slab paths) as subtle bright ribbons
+    const slabs = (ZONE_DATA.slabs || []).filter((s) => s.zone_id === zoneId && s.pat === 'PAT_SAND');
+    for (const sl of slabs.slice(0, 5)) {
+      const x = 6 + ((sl.min_x_dm / 10 - minX) / spanX) * (W - 12);
+      const y = 12 + ((sl.min_z_dm / 10 - minZ) / spanZ) * (H - 12);
+      const w = Math.max(2, ((sl.max_x_dm - sl.min_x_dm) / 10 / spanX) * (W - 12));
+      const h = Math.max(2, ((sl.max_z_dm - sl.min_z_dm) / 10 / spanZ) * (H - 12));
+      shapes += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.2" fill="#d7a75c" opacity="0.62"/>`;
     }
-    const structs = (ZONE_DATA.structs || []).filter((s) => s.zone_id === zoneId);
-    for (const s of structs) {
-      const cx = ((s.cx_dm / 10 - minX) / spanX) * W;
-      const cy = ((s.cz_dm / 10 - minZ) / spanZ) * H;
-      const col2 = s.pat === 'PAT_WOOD' ? '#b8874f' : s.pat === 'PAT_GRASS' ? '#4eae52' : '#c7d0d8';
-      shapes += `<rect x="${(cx - 1.6).toFixed(1)}" y="${(cy - 1.6).toFixed(1)}" width="3.2" height="3.2" rx="0.6" fill="${col2}"/>`;
+    // landmark icons (trees/houses/arches) placed from a small per-zone curated list
+    const landmarkMaps = {
+      0: [[18, 38, 'tree'], [82, 30, 'house'], [22, 62, 'house'], [74, 80, 'tree'], [64, 16, 'tree'], [50, 78, 'exit']],
+      3: [[50, 18, 'castle'], [50, 78, 'house'], [22, 30, 'tree'], [80, 28, 'mountain'], [78, 76, 'exit'], [18, 72, 'lake']],
+      5: [[50, 50, 'fountain'], [24, 30, 'house'], [76, 32, 'house'], [26, 72, 'stall'], [74, 70, 'stall'], [50, 18, 'castle']],
+      6: [[50, 50, 'altar'], [30, 34, 'column'], [70, 34, 'column'], [50, 80, 'exit']],
+      8: [[74, 26, 'windmill'], [26, 58, 'house'], [64, 64, 'house'], [50, 42, 'well'], [50, 84, 'exit']],
+      10: [[50, 88, 'exit'], [78, 24, 'mountain'], [22, 46, 'cave'], [50, 40, 'torch']],
+      14: [[50, 18, 'waterfall'], [50, 56, 'pool'], [24, 72, 'column'], [76, 72, 'column'], [50, 84, 'exit']],
+      16: [[50, 50, 'lake'], [50, 86, 'exit'], [78, 28, 'house'], [22, 78, 'tree']],
+    };
+    const lm = landmarkMaps[zoneId] || [[50, 84, 'exit'], [28, 34, 'tree'], [72, 34, 'tree']];
+    for (const [lx, ly, kind] of lm) {
+      shapes += landmarkIcon(lx, ly, kind);
+    }
+    // exit markers from portal table (cap 6)
+    const portals = (ZONE_DATA.portals || []).filter((p) => p.zone_id === zoneId).slice(0, 6);
+    for (const pt of portals) {
+      const ex = 6 + (((pt.min_x_dm + pt.max_x_dm) / 20 - minX) / spanX) * (W - 12);
+      const ey = 12 + (((pt.min_z_dm + pt.max_z_dm) / 20 - minZ) / spanZ) * (H - 12);
+      shapes += `<g transform="translate(${ex.toFixed(1)} ${ey.toFixed(1)})"><circle r="3.1" fill="#f1c84b" stroke="#5a3b10" stroke-width="0.8"/><path d="M-1.4 0 H1.4 M0.4 -1.3 L1.5 0 L0.4 1.3" stroke="#3b2500" stroke-width="0.9" fill="none" stroke-linecap="round"/></g>`;
+    }
+    // structures hints (first 8) as tiny colored dots
+    const structs = (ZONE_DATA.structs || []).filter((s) => s.zone_id === zoneId).slice(0, 8);
+    for (const st of structs) {
+      const sx = 6 + ((st.cx_dm / 10 - minX) / spanX) * (W - 12);
+      const sy = 12 + ((st.cz_dm / 10 - minZ) / spanZ) * (H - 12);
+      const col2 = st.pat === 'PAT_WOOD' ? '#c9955a' : st.pat === 'PAT_GRASS' ? '#4eae52' : '#c7d0d8';
+      shapes += `<rect x="${(sx - 1.3).toFixed(1)}" y="${(sy - 1.3).toFixed(1)}" width="2.6" height="2.6" rx="0.5" fill="${col2}" opacity="0.85"/>`;
     }
   }
-  const arrow = `<g transform="translate(${nx.toFixed(1)} ${ny.toFixed(1)}) rotate(${yaw.toFixed(1)})"><polygon points="0,-6 4.2,4.5 0,2.2 -4.2,4.5" fill="#49e6ff" stroke="#e9fbff" stroke-width="1"/></g>`;
-  let extras = '';
-  if (isDungeon && tel && tel.compass) extras += '<circle cx="84" cy="16" r="7" fill="#1c2740" stroke="#e6c15a" stroke-width="1.5"/><text x="84" y="19.5" text-anchor="middle" font-size="8" fill="#ffd86a" font-weight="700">N</text>';
-  if (isDungeon && tel && tel.dungeon_map) extras += '<text x="16" y="18" font-size="11" fill="#ffd86a" font-weight="700">M</text>';
-  if (isDungeon && tel && tel.boss_key) extras += '<circle cx="66" cy="80" r="5" fill="#e23535" stroke="#ffd3d3" stroke-width="1.2"/>';
-  return `<svg viewBox="0 0 100 100" class="gl-minimap-svg"><rect x="1" y="1" width="98" height="98" rx="12" fill="#0a1727" stroke="#cba64d" stroke-width="2.4"/>${shapes}${extras}${arrow}</svg>`;
+  // player arrow with glow + heading cone
+  const arrow = `<g transform="translate(${nx.toFixed(1)} ${ny.toFixed(1)}) rotate(${yaw.toFixed(1)})" filter="url(#glowMap)"><circle r="2.2" fill="#49e6ff" opacity="0.22"/><polygon points="0,-6.6 4.8,4.8 0,2.2 -4.8,4.8" fill="#49e6ff" stroke="#eaffff" stroke-width="1.1"/></g>`;
+  return `<svg viewBox="0 0 100 100" class="gl-minimap-svg"><defs><filter id="glowMap" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>${shapes}${arrow}</svg>`;
+}
+
+function landmarkIcon(x, y, kind) {
+  const t = `transform="translate(${x} ${y})"`;
+  switch (kind) {
+    case 'tree': return `<g ${t}><circle r="3.6" fill="#2c7a38" stroke="#9be29b" stroke-width="0.9"/><rect x="-0.8" y="2.2" width="1.6" height="3.4" fill="#6b4524"/></g>`;
+    case 'house': return `<g ${t}><path d="M-4 0 L0 -4.6 L4 0 V4 H-4 Z" fill="#b8874f" stroke="#ffe0a8" stroke-width="0.9"/><rect x="-1" y="1.4" width="2" height="2.4" fill="#2a1c10"/></g>`;
+    case 'castle': return `<g ${t}><path d="M-5 4 V-3 H-3 V-5 H-1 V-3 H1 V-5 H3 V-3 H5 V4 Z" fill="#c9d6e8" stroke="#fff5d0" stroke-width="0.9"/><rect x="-1.2" y="-1" width="2.4" height="5" fill="#3b4a6a"/></g>`;
+    case 'mountain': return `<g ${t}><polygon points="-6,4 0,-6 6,4" fill="#6e5a54" stroke="#f0d0c0" stroke-width="0.9"/><polygon points="-2,-1 0,-6 2,-1" fill="#c9e0f2"/></g>`;
+    case 'lake': return `<g ${t}><ellipse rx="6" ry="3.6" fill="#2f7fd4" stroke="#9fd8ff" stroke-width="0.9"/></g>`;
+    case 'fountain': return `<g ${t}><ellipse rx="4.5" ry="4.5" fill="#2f7fd4" stroke="#ffe0a8" stroke-width="1"/><circle r="1.4" fill="#9fe7ff"/></g>`;
+    case 'stall': return `<g ${t}><rect x="-4" y="-3" width="8" height="6" rx="1" fill="#c85a3e" stroke="#ffd0a8" stroke-width="0.9"/><path d="M-4 0 H4" stroke="#ffe0a8" stroke-width="0.8"/></g>`;
+    case 'altar': return `<g ${t}><rect x="-4" y="-2" width="8" height="4" rx="1" fill="#e8e2d2" stroke="#ffd86a" stroke-width="1"/><circle r="1.6" fill="#79d0ff"/></g>`;
+    case 'column': return `<g ${t}><rect x="-1.4" y="-5" width="2.8" height="10" fill="#dcd5c4" stroke="#ffe6a6" stroke-width="0.8"/></g>`;
+    case 'windmill': return `<g ${t}><circle r="2.2" fill="#c9c0aa"/><path d="M0 0 L-5 -2 M0 0 L5 2 M0 0 L2 -5 M0 0 L-2 5" stroke="#ffd86a" stroke-width="1.2"/></g>`;
+    case 'well': return `<g ${t}><circle r="3" fill="#5b6a78" stroke="#c7d0d8" stroke-width="1"/><circle r="1.4" fill="#2f7fd4"/></g>`;
+    case 'cave': return `<g ${t}><path d="M-4 3 V0 A4 4 0 0 1 4 0 V3 Z" fill="#1a1418" stroke="#a08a78" stroke-width="1"/><circle r="1" cx="0" cy="1.5" fill="#ff9a3c"/></g>`;
+    case 'torch': return `<g ${t}><rect x="-0.8" y="-1" width="1.6" height="5" fill="#6b4524"/><circle cy="-2.4" r="1.8" fill="#ff9a3c"/></g>`;
+    case 'waterfall': return `<g ${t}><rect x="-4" y="-5" width="8" height="5" fill="#24506b"/><rect x="-4" y="0" width="8" height="5" fill="#7fd9ff"/><path d="M0 -5 V5" stroke="#c7f6ff" stroke-width="1.2"/></g>`;
+    case 'pool': return `<g ${t}><ellipse rx="7" ry="3.4" fill="#2f7fd4" stroke="#b8e9ff" stroke-width="0.9"/></g>`;
+    case 'exit': return `<g ${t}><path d="M-4 0 H4 M1 -2.2 L4 0 L1 2.2" stroke="#ffe0a8" stroke-width="1.4" fill="none" stroke-linecap="round"/></g>`;
+    default: return '';
+  }
 }
 
 export class GlOverlayUi {
@@ -333,7 +405,7 @@ const GL_UI_CSS = `
 #gl-ui .gl-cbtn { width:calc(var(--u)*4.2); height:calc(var(--u)*4.2); border-radius:50%; background: radial-gradient(circle at 35% 28%, #ffe987, #c9941c 70%); border:1px solid #fff2c0; font-size:calc(var(--u)*2.1); font-weight:800; color:#3b2500; display:flex; align-items:center; justify-content:center; }
 #gl-ui .gl-bitem { font-size:calc(var(--u)*1.8); letter-spacing:calc(var(--u)*0.15); color:#f2ead0; text-shadow:0 1px 1px #000; }
 #gl-ui .gl-context { font-size:calc(var(--u)*2.1); font-weight:800; letter-spacing:calc(var(--u)*0.25); color:#eaf6ff; text-shadow:0 1px 2px #000; }
-#gl-ui .gl-minimap { position:absolute; right:calc(var(--u)*3); bottom:calc(var(--u)*3); width:calc(var(--u)*34); height:calc(var(--u)*34); filter:drop-shadow(0 2px 4px rgba(0,0,0,0.7)); }
+#gl-ui .gl-minimap { position:absolute; right:calc(var(--u)*3); bottom:calc(var(--u)*3); width:calc(var(--u)*38); height:calc(var(--u)*38); filter:drop-shadow(0 2px 4px rgba(0,0,0,0.7)); }
 #gl-ui .gl-minimap-svg { width:100%; height:100%; display:block; }
 #gl-ui .gl-zone-name { position:absolute; left:calc(var(--u)*3); bottom:calc(var(--u)*5); font-size:calc(var(--u)*2.8); letter-spacing:calc(var(--u)*0.5); color:#f7e9c2; text-shadow:0 1px 2px #000, 0 0 6px rgba(0,0,0,0.7); }
 #gl-ui .gl-zbar { position:absolute; inset:0; display:none; }

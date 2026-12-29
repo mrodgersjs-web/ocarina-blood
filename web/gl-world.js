@@ -501,8 +501,8 @@ function decorateKokiri(b, world) {
   addDekuTree(b, 12.8, 0, -22.0, 0.82);
   world.particles.push({ count: 130, cx: 0, cy: 1.4, cz: 1.5, rx: 15, ry: 3.2, rz: 15, color: [2.4, 1.9, 0.55], size: 0.16, rise: 0.5, wander: 1.3, speed: 1.0 });
   world.particles.push({ count: 40, cx: 8.8, cy: 0.5, cz: 4, rx: 2.2, ry: 0.8, rz: 8, color: [1.2, 1.8, 2.4], size: 0.10, wander: 0.4, speed: 1.4 });
-  world.fogDensity = 0.010;
-  world.fogStart = 18;
+  world.fogDensity = 0.0045;
+  world.fogStart = 26;
 }
 
 // ================================================================ HYRULE FIELD / TITLE
@@ -580,8 +580,8 @@ function decorateField(b, world, era) {
     b.sphere('white', x, 0.15, z, 0.12, 0.09, 0.12, i % 3 === 0 ? [2.2, 2.2, 0.8] : i % 3 === 1 ? [2.4, 1.0, 1.4] : [1.0, 1.4, 2.4], { segU: 6, segV: 4 });
   }
   world.particles.push({ count: 70, cx: 0, cy: 2.0, cz: 0, rx: 40, ry: 3.0, rz: 40, color: [1.6, 1.5, 0.9], size: 0.13, wander: 1.2, speed: 1.0 });
-  world.fogDensity = 0.005;
-  world.fogStart = 34;
+  world.fogDensity = 0.003;
+  world.fogStart = 45;
 }
 
 // ================================================================ HUB DECORATORS
@@ -625,8 +625,8 @@ function decorateMarket(b, world, era) {
   } else {
     world.particles.push({ count: 30, cx: 0, cy: 2.5, cz: 0, rx: 16, ry: 3, rz: 16, color: [1.5, 1.3, 0.9], size: 0.12, wander: 1.0, speed: 1.2 });
   }
-  world.fogDensity = ruin ? 0.020 : 0.009;
-  world.fogStart = 16;
+  world.fogDensity = ruin ? 0.014 : 0.006;
+  world.fogStart = 22;
 }
 
 function decorateTemple(b, world, era) {
@@ -661,8 +661,8 @@ function decorateTemple(b, world, era) {
   for (let i = 0; i < 4; i++) b.box('wood', 0, 9.8, -18 + i * 8, 22, 0.4, 0.6, [0.42, 0.28, 0.16]);
   // warm light shafts (glowing translucent rods approximated with bright cylinders)
   world.particles.push({ count: 45, cx: 0, cy: 4.0, cz: -6, rx: 8, ry: 4.5, rz: 14, color: [1.9, 1.6, 0.9], size: 0.14, wander: 0.5, speed: 0.7 });
-  world.fogDensity = 0.014;
-  world.fogStart = 18;
+  world.fogDensity = 0.008;
+  world.fogStart = 24;
 }
 
 function decorateCastleExterior(b, world, era) {
@@ -703,8 +703,8 @@ function decorateKakariko(b, world, era) {
   for (const [tx, tz] of [[-5, -12], [5, -12], [0, 10]]) addTorch(b, tx, 0, tz, 1.0);
   for (let i = 0; i < 6; i++) addTree(b, -22 + i * 9, 20 - (i % 2) * 3, 2.2, 7.5, { leaf: [0.56, 0.8, 0.5] });
   world.particles.push({ count: 25, cx: 0, cy: 2, cz: 0, rx: 20, ry: 3, rz: 20, color: [1.4, 1.2, 0.8], size: 0.1, wander: 1.0, speed: 1.0 });
-  world.fogDensity = 0.010;
-  world.fogStart = 22;
+  world.fogDensity = 0.006;
+  world.fogStart = 28;
 }
 
 function decorateGraveyard(b, world, era) {
@@ -732,8 +732,8 @@ function decorateDeathMountain(b, world, era) {
   for (let i = 0; i < 5; i++) b.cylinder('lava', -6 + i * 3, 0.05, -20, 0.6, 0.5, 0.06, { seg: 10, col: [2.0, 0.7, 0.2] });
   world.particles.push({ count: 80, cx: 0, cy: 10, cz: -40, rx: 14, ry: 18, rz: 14, color: [0.42, 0.38, 0.36], size: 0.8, rise: 1.0, wander: 1.0, speed: 0.8 });
   world.particles.push({ count: 35, cx: 0, cy: 3, cz: -15, rx: 18, ry: 5, rz: 16, color: [2.2, 0.8, 0.2], size: 0.22, rise: 0.9, wander: 1.5, speed: 1.2 });
-  world.fogDensity = 0.014;
-  world.fogStart = 18;
+  world.fogDensity = 0.008;
+  world.fogStart = 24;
 }
 
 function decorateGoronCity(b, world, era) {
@@ -782,8 +782,8 @@ function decorateSfm(b, world, era) {
   addTree(b, -12, 9, 2.8, 9, { leaf: [0.56, 0.8, 0.5] });
   addTree(b, 13, 4, 2.6, 8.5, { leaf: [0.56, 0.8, 0.5] });
   world.particles.push({ count: 60, cx: 0, cy: 2, cz: 0, rx: 14, ry: 3.5, rz: 16, color: [1.8, 1.6, 0.6], size: 0.13, rise: 0.5, wander: 1.2, speed: 1.0 });
-  world.fogDensity = 0.016;
-  world.fogStart = 14;
+  world.fogDensity = 0.010;
+  world.fogStart = 20;
 }
 
 function decorateRanch(b, world, era) {
@@ -831,8 +831,8 @@ function decorateZoraDomain(b, world, era) {
   // crystalline blue pillars
   for (const [px, pz] of [[-9, -4], [9, -4], [-9, 5], [9, 5]]) addPillar(b, px, 0, pz, 6.5, 0.6, frozen ? [0.72, 0.9, 1.0] : [0.64, 0.8, 0.92], 'stone');
   world.particles.push({ count: 30, cx: 0, cy: 1, cz: 0, rx: 8, ry: 2, rz: 8, color: frozen ? [1.4, 1.8, 2.4] : [1.0, 1.8, 2.4], size: 0.14, wander: 1.1, speed: 1.2 });
-  world.fogDensity = 0.010;
-  world.fogStart = 18;
+  world.fogDensity = 0.0045;
+  world.fogStart = 26;
 }
 
 function decorateZoraFountain(b, world, era) {
@@ -896,16 +896,16 @@ function decorateFortress(b, world, era) {
   for (let i = 0; i < 4; i++) addTorch(b, -9 + i * 6, 0, -10, 1.1);
   for (let i = 0; i < 3; i++) b.box('white', -5 + i * 5, 6.2, -15.2, 1.4, 3.2, 0.1, i % 2 ? [1.6, 0.3, 0.35] : [0.35, 0.45, 1.8]);
   world.particles.push({ count: 30, cx: 0, cy: 2, cz: 0, rx: 18, ry: 3, rz: 16, color: [1.8, 1.3, 0.8], size: 0.12, wander: 1.2, speed: 1.0 });
-  world.fogDensity = 0.010;
-  world.fogStart = 22;
+  world.fogDensity = 0.006;
+  world.fogStart = 28;
 }
 
 function decorateWasteland(b, world, era) {
   for (let i = 0; i < 7; i++) addRock(b, -20 + i * 7, 0, -10 + (i % 3) * 8, 3.2, [0.78, 0.6, 0.44]);
   addArch(b, 0, 0, -6, 3.0, 2.4, 1.4, [0.74, 0.58, 0.42], { tex: 'stone' });
   world.particles.push({ count: 110, cx: 0, cy: 2, cz: 0, rx: 26, ry: 5, rz: 14, color: [1.9, 1.5, 0.9], size: 0.45, wander: 3.0, speed: 1.6 });
-  world.fogDensity = 0.03;
-  world.fogStart = 10;
+  world.fogDensity = 0.018;
+  world.fogStart = 15;
 }
 
 function decorateDesert(b, world, era) {
@@ -993,8 +993,8 @@ function decorateDungeon(b, world, zoneId, era) {
   addEnemy(b, th.boss, 0, 0.4, -9.0, Math.PI, 0);
   // enemies + props from the zone actors table
   world.particles.push({ count: 45, cx: 0, cy: 2.0, cz: 0, rx: 9, ry: 3, rz: 9, color: [th.glow[0], th.glow[1], th.glow[2]], size: 0.16, rise: 0.5, wander: 1.0, speed: 1.1 });
-  world.fogDensity = 0.020;
-  world.fogStart = 8;
+  world.fogDensity = 0.012;
+  world.fogStart = 12;
   world.dungeonGlow = th.glow;
 }
 

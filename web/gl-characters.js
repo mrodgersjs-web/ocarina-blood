@@ -53,74 +53,129 @@ export function addLink(b, st) {
   const phase = time * (moving ? 9.0 : 1.7);
   const swing = st.tel && st.tel.sword_swing ? 1 : 0;
   const shield = st.tel && st.tel.shield_up ? 1 : 0;
-  const bob = moving ? Math.abs(Math.sin(phase)) * 0.04 * sc : Math.sin(phase) * 0.012 * sc;
-  const legSwing = moving ? Math.sin(phase) * 0.16 * sc : 0;
+  const bob = moving ? Math.abs(Math.sin(phase)) * 0.045 * sc : Math.sin(phase) * 0.015 * sc;
+  const legSwing = moving ? Math.sin(phase) * 0.17 * sc : 0;
+  const armSwing = moving ? Math.sin(phase + Math.PI) * 0.16 * sc : 0;
   const y0 = bob;
 
-  // boots + tights
+  // ---- legs / boots (rounded articulated) ----
   for (const side of [-1, 1]) {
-    const zOff = side * legSwing;
-    t.box(b, side * 0.11 * sc, 0.06 * sc + Math.max(0, zOff) * 0.3, zOff, 0.14 * sc, 0.12 * sc, 0.22 * sc, BROWN);
-    t.box(b, side * 0.11 * sc, 0.20 * sc, zOff * 0.7, 0.11 * sc, 0.20 * sc, 0.13 * sc, CREAM);
+    const zOff = side === 1 ? legSwing : -legSwing;
+    // thigh + shin tights
+    t.cyl(b, side * 0.115 * sc, 0.20 * sc + y0 * 0.3, zOff * 0.55, 0.075 * sc, 0.085 * sc, 0.24 * sc, CREAM, { seg: 10 });
+    t.sph(b, side * 0.115 * sc, 0.19 * sc + y0 * 0.3, zOff * 0.55, 0.085 * sc, 0.08 * sc, 0.08 * sc, CREAM, { segU: 10, segV: 6 });
+    // boots (brown leather shaft + rounded toe + lighter sole)
+    t.cyl(b, side * 0.115 * sc, 0.06 * sc + Math.max(0, zOff) * 0.35, zOff * 0.9, 0.080 * sc, 0.090 * sc, 0.17 * sc, BROWN, { seg: 10 });
+    t.sph(b, side * 0.115 * sc, 0.072 * sc + Math.max(0, zOff) * 0.35, zOff * 0.9 + 0.075 * sc, 0.092 * sc, 0.062 * sc, 0.115 * sc, BROWN_LIGHT, { segU: 10, segV: 6 });
+    t.box(b, side * 0.115 * sc, 0.02 * sc, zOff * 0.9 + 0.03 * sc, 0.175 * sc, 0.035 * sc, 0.29 * sc, hx('#3a2412'));
+    // cuff
+    t.cyl(b, side * 0.115 * sc, 0.215 * sc, zOff * 0.65, 0.093 * sc, 0.090 * sc, 0.045 * sc, hx('#8a5c30'), { seg: 10 });
   }
-  // tunic skirt + torso
-  t.cyl(b, 0, 0.26 * sc, 0, 0.27 * sc, 0.23 * sc, 0.28 * sc, GREEN, { seg: 14 });
-  t.cyl(b, 0, 0.50 * sc, 0, 0.21 * sc, 0.20 * sc, 0.26 * sc, GREEN, { seg: 14 });
-  // belt
-  t.cyl(b, 0, 0.52 * sc, 0, 0.225 * sc, 0.225 * sc, 0.07 * sc, BROWN, { seg: 14 });
-  t.box(b, 0.02 * sc, 0.555 * sc, 0.21 * sc, 0.10 * sc, 0.09 * sc, 0.04 * sc, GOLD);
-  // collar + undershirt
-  t.cyl(b, 0, 0.72 * sc, 0, 0.14 * sc, 0.10 * sc, 0.05 * sc, CREAM, { seg: 12 });
-  // arms / sleeves / gauntlets (swing animation)
+
+  // ---- tunic: flared skirt + fitted torso + belt ----
+  t.cyl(b, 0, 0.26 * sc + y0 * 0.5, 0, 0.29 * sc, 0.23 * sc, 0.30 * sc, GREEN, { seg: 16 });
+  t.cyl(b, 0, 0.24 * sc + y0 * 0.5, 0, 0.295 * sc, 0.285 * sc, 0.055 * sc, GREEN_DARK, { seg: 16 });
+  t.sph(b, 0, 0.60 * sc + y0 * 0.6, 0, 0.215 * sc, 0.24 * sc, 0.175 * sc, GREEN, { segU: 14, segV: 9 });
+  t.cyl(b, 0, 0.50 * sc + y0 * 0.6, 0, 0.225 * sc, 0.215 * sc, 0.13 * sc, GREEN, { seg: 16 });
+  // belt + buckle + pouch
+  t.cyl(b, 0, 0.535 * sc + y0 * 0.6, 0, 0.232 * sc, 0.228 * sc, 0.075 * sc, BROWN, { seg: 16 });
+  t.box(b, 0.02 * sc, 0.57 * sc + y0 * 0.6, 0.225 * sc, 0.095 * sc, 0.085 * sc, 0.035 * sc, GOLD);
+  t.cyl(b, -0.22 * sc, 0.40 * sc, -0.05 * sc, 0.06 * sc, 0.05 * sc, 0.10 * sc, hx('#6d4726'), { seg: 8 });
+  // collar + undershirt neck
+  t.cyl(b, 0, 0.74 * sc + y0 * 0.6, 0, 0.13 * sc, 0.09 * sc, 0.055 * sc, CREAM, { seg: 12 });
+  t.cyl(b, 0, 0.78 * sc + y0 * 0.6, 0, 0.065 * sc, 0.06 * sc, 0.055 * sc, SKIN, { seg: 10 });
+
+  // ---- arms: shoulder, upper sleeve, elbow, gauntlet, hand ----
   for (const side of [-1, 1]) {
-    const swingA = side === 1 ? (swing ? Math.sin(time * 18) * 0.9 : 0) : 0;
-    const armX = side * 0.27 * sc;
-    const armZ = 0.06 * sc + (side === 1 ? swingA * 0.22 * sc : 0);
-    t.sph(b, armX, 0.68 * sc, armZ, 0.09 * sc, 0.10 * sc, 0.09 * sc, GREEN);
-    t.cyl(b, armX + side * 0.02 * sc, 0.43 * sc + (side === 1 ? swingA * 0.16 * sc : 0), armZ + (side === 1 ? swingA * 0.3 * sc : 0), 0.065 * sc, 0.06 * sc, 0.22 * sc, GREEN, { seg: 8 });
-    t.cyl(b, armX + side * 0.03 * sc, 0.33 * sc + (side === 1 ? swingA * 0.2 * sc : 0), armZ + (side === 1 ? swingA * 0.38 * sc : 0), 0.07 * sc, 0.065 * sc, 0.11 * sc, BROWN, { seg: 8 });
-    t.sph(b, armX + side * 0.03 * sc, 0.30 * sc + (side === 1 ? swingA * 0.22 * sc : 0), armZ + (side === 1 ? swingA * 0.42 * sc : 0), 0.06 * sc, 0.06 * sc, 0.06 * sc, SKIN);
+    const sh = (side === 1 && swing) ? 1.25 : (side === -1 && shield ? 0.8 : 0);
+    const swingA = side === 1 ? (swing ? Math.sin(time * 18) * 1.0 : armSwing) : (shield ? 0.55 : armSwing * 0.7);
+    const armX = side * 0.285 * sc;
+    const armZ = 0.05 * sc + (side === 1 ? swingA * 0.28 * sc : swingA * 0.12 * sc);
+    t.sph(b, armX, 0.66 * sc + y0 * 0.6, armZ, 0.105 * sc, 0.11 * sc, 0.105 * sc, GREEN, { segU: 11, segV: 7 });
+    t.cyl(b, armX + side * 0.03 * sc, 0.49 * sc + sh * 0.02 * sc, armZ + swingA * 0.12 * sc, 0.085 * sc, 0.072 * sc, 0.18 * sc, GREEN, { seg: 10 });
+    t.sph(b, armX + side * 0.04 * sc, 0.47 * sc, armZ + swingA * 0.16 * sc, 0.075 * sc, 0.075 * sc, 0.075 * sc, GREEN_DARK, { segU: 9, segV: 6 });
+    // brown leather gauntlet
+    t.cyl(b, armX + side * 0.045 * sc, 0.30 * sc + swingA * 0.08 * sc, armZ + swingA * 0.30 * sc, 0.080 * sc, 0.075 * sc, 0.17 * sc, BROWN, { seg: 10 });
+    t.cyl(b, armX + side * 0.045 * sc, 0.455 * sc + swingA * 0.06 * sc, armZ + swingA * 0.24 * sc, 0.088 * sc, 0.080 * sc, 0.045 * sc, hx('#9a6a3c'), { seg: 10 });
+    // hand + knuckles
+    t.sph(b, armX + side * 0.05 * sc, 0.26 * sc + swingA * 0.12 * sc, armZ + swingA * 0.38 * sc, 0.065 * sc, 0.07 * sc, 0.065 * sc, SKIN, { segU: 10, segV: 7 });
   }
-  // neck + head
-  t.cyl(b, 0, 0.75 * sc, 0, 0.07 * sc, 0.06 * sc, 0.06 * sc, SKIN, { seg: 8 });
-  const headY = 0.93 * sc + y0;
-  t.sph(b, 0, headY, 0, 0.155 * sc, 0.17 * sc, 0.15 * sc, SKIN, { segU: 14, segV: 10 });
-  // hair
-  t.sph(b, 0, headY + 0.06 * sc, -0.02 * sc, 0.165 * sc, 0.13 * sc, 0.16 * sc, BLONDE, { segU: 12, segV: 7 });
-  t.box(b, 0, headY - 0.02 * sc, 0.12 * sc, 0.22 * sc, 0.07 * sc, 0.05 * sc, BLONDE);
+
+  // ---- sculpted head, face, hair, ears ----
+  const headY = 0.99 * sc + y0 * 0.7;
+  const tilt = Math.sin(time * 1.3) * 0.015 * sc;
+  t.sph(b, 0, headY + tilt, 0.01 * sc, 0.16 * sc, 0.175 * sc, 0.155 * sc, SKIN, { segU: 16, segV: 11 });
+  // cheek/jaw taper
+  t.sph(b, 0, headY - 0.07 * sc + tilt, 0.03 * sc, 0.115 * sc, 0.09 * sc, 0.115 * sc, SKIN, { segU: 12, segV: 8 });
+  // nose + brow
+  t.sph(b, 0, headY + 0.005 * sc, 0.16 * sc, 0.025 * sc, 0.032 * sc, 0.028 * sc, hx('#eab68e'), { segU: 8, segV: 5 });
+  // eyes: white sclera + blue iris + pupil highlight
   for (const side of [-1, 1]) {
-    t.box(b, side * 0.14 * sc, headY - 0.06 * sc, 0.06 * sc, 0.05 * sc, 0.16 * sc, 0.08 * sc, BLONDE);
-    // pointed ears
-    t.cyl(b, side * 0.17 * sc, headY + 0.01 * sc, 0, 0.045 * sc, 0.008, 0.10 * sc, SKIN, { seg: 6 });
+    t.sph(b, side * 0.062 * sc, headY + 0.022 * sc, 0.133 * sc, 0.034 * sc, 0.040 * sc, 0.020 * sc, hx('#f8f4ea'), { segU: 10, segV: 6 });
+    t.sph(b, side * 0.062 * sc, headY + 0.022 * sc, 0.151 * sc, 0.020 * sc, 0.024 * sc, 0.014 * sc, hx('#2456a6'), { segU: 9, segV: 6 });
+    t.sph(b, side * 0.062 * sc, headY + 0.028 * sc, 0.163 * sc, 0.008 * sc, 0.009 * sc, 0.006 * sc, hx('#0f1a30'), { segU: 6, segV: 4 });
+    // brows
+    t.box(b, side * 0.062 * sc, headY + 0.072 * sc, 0.142 * sc, 0.055 * sc, 0.014 * sc, 0.02 * sc, hx('#c79a3e'));
+    // pointed Hylian ears
+    t.cyl(b, side * 0.165 * sc, headY + 0.01 * sc, 0.0, 0.048 * sc, 0.008, 0.11 * sc, SKIN, { seg: 8 });
   }
-  // eyes
+  // mouth
+  t.box(b, 0, headY - 0.055 * sc, 0.155 * sc, 0.045 * sc, 0.012 * sc, 0.012 * sc, hx('#a4594a'));
+  // golden hair: crown cap, fringe bangs, long side locks
+  t.sph(b, 0, headY + 0.075 * sc + tilt, -0.02 * sc, 0.172 * sc, 0.135 * sc, 0.165 * sc, BLONDE, { segU: 14, segV: 8 });
   for (const side of [-1, 1]) {
-    t.sph(b, side * 0.055 * sc, headY + 0.01 * sc, 0.135 * sc, 0.022 * sc, 0.026 * sc, 0.016 * sc, hx('#1e3a6e'));
-    t.sph(b, side * 0.055 * sc, headY + 0.015 * sc, 0.147 * sc, 0.008 * sc, 0.010 * sc, 0.008 * sc, DARK);
+    t.box(b, side * 0.148 * sc, headY - 0.05 * sc, 0.045 * sc, 0.060 * sc, 0.22 * sc, 0.085 * sc, BLONDE);
+    t.sph(b, side * 0.10 * sc, headY + 0.095 * sc, 0.115 * sc, 0.065 * sc, 0.08 * sc, 0.075 * sc, BLONDE, { segU: 9, segV: 6 });
   }
-  // pointed cap with trailing sway
-  const capSway = Math.sin(time * 3.1) * 0.075 + (moving ? Math.sin(phase * 0.5) * 0.05 : 0);
-  t.cyl(b, 0, headY + 0.10 * sc, -0.01 * sc, 0.165 * sc, 0.11 * sc, 0.10 * sc, GREEN, { seg: 14 });
-  t.cyl(b, capSway * 0.5, headY + 0.19 * sc, -0.04 * sc, 0.10 * sc, 0.05 * sc, 0.13 * sc, GREEN_DARK, { seg: 12 });
-  t.cyl(b, capSway * 1.2, headY + 0.29 * sc, -0.10 * sc, 0.05 * sc, 0.01, 0.22 * sc, GREEN_DARK, { seg: 10 });
-  // shield on back / raised
+  t.sph(b, 0, headY + 0.105 * sc, 0.12 * sc, 0.085 * sc, 0.075 * sc, 0.07 * sc, BLONDE, { segU: 10, segV: 7 });
+
+  // ---- pointed cap with trailing sway ----
+  const capSway = Math.sin(time * 3.1) * 0.085 + (moving ? Math.sin(phase * 0.5) * 0.06 : 0);
+  t.cyl(b, 0, headY + 0.13 * sc + tilt, -0.01 * sc, 0.175 * sc, 0.13 * sc, 0.10 * sc, GREEN, { seg: 18 });
+  t.cyl(b, 0, headY + 0.14 * sc + tilt, -0.01 * sc, 0.178 * sc, 0.175 * sc, 0.03 * sc, GREEN_DARK, { seg: 18 });
+  t.cyl(b, capSway * 0.55, headY + 0.23 * sc, -0.045 * sc, 0.125 * sc, 0.07 * sc, 0.15 * sc, GREEN, { seg: 14 });
+  t.cyl(b, capSway * 1.15, headY + 0.36 * sc, -0.12 * sc, 0.07 * sc, 0.04 * sc, 0.19 * sc, GREEN_DARK, { seg: 12 });
+  t.cyl(b, capSway * 2.0, headY + 0.48 * sc, -0.25 * sc, 0.04 * sc, 0.008, 0.24 * sc, GREEN_DARK, { seg: 10 });
+
+  // ---- Hylian shield on back (visible from the behind camera) ----
   if (shield) {
-    t.box(b, 0.28 * sc, 0.62 * sc, 0.26 * sc, 0.20 * sc, 0.34 * sc, 0.05 * sc, hx('#2a57b0'));
-    t.box(b, 0.28 * sc, 0.66 * sc, 0.285 * sc, 0.14 * sc, 0.20 * sc, 0.02 * sc, GOLD);
+    // raised Hylian shield held in front-left
+    t.box(b, -0.34 * sc, 0.52 * sc, 0.26 * sc, 0.42 * sc, 0.50 * sc, 0.06 * sc, hx('#2450a6'), { yaw: 0.35 });
+    t.box(b, -0.34 * sc, 0.52 * sc, 0.29 * sc, 0.46 * sc, 0.08 * sc, 0.07 * sc, GOLD, { yaw: 0.35 });
+    t.box(b, -0.34 * sc, 0.80 * sc, 0.29 * sc, 0.46 * sc, 0.08 * sc, 0.07 * sc, GOLD, { yaw: 0.35 });
+    t.box(b, -0.34 * sc, 0.28 * sc, 0.29 * sc, 0.30 * sc, 0.07 * sc, 0.07 * sc, GOLD, { yaw: 0.35 });
   } else {
-    t.box(b, 0, 0.58 * sc, -0.27 * sc, 0.30 * sc, 0.44 * sc, 0.05 * sc, hx('#2450a6'));
-    t.box(b, 0, 0.63 * sc, -0.30 * sc, 0.18 * sc, 0.26 * sc, 0.02 * sc, GOLD);
+    // Hylian shield strapped across the back (vertical plate, gold trim, Triforce crest)
+    t.box(b, 0.02 * sc, 0.54 * sc, -0.29 * sc, 0.50 * sc, 0.56 * sc, 0.06 * sc, hx('#2450a6'));
+    t.box(b, 0.02 * sc, 0.81 * sc, -0.27 * sc, 0.54 * sc, 0.07 * sc, 0.08 * sc, GOLD);
+    t.box(b, 0.02 * sc, 0.27 * sc, -0.27 * sc, 0.54 * sc, 0.07 * sc, 0.08 * sc, GOLD);
+    t.box(b, -0.24 * sc, 0.54 * sc, -0.27 * sc, 0.07 * sc, 0.56 * sc, 0.08 * sc, GOLD);
+    t.box(b, 0.28 * sc, 0.54 * sc, -0.27 * sc, 0.07 * sc, 0.56 * sc, 0.08 * sc, GOLD);
+    t.box(b, 0.02 * sc, 0.55 * sc, -0.325 * sc, 0.34 * sc, 0.38 * sc, 0.03 * sc, hx('#1f4a98'));
+    // Triforce triangle crest (three glowing gold wedges)
+    for (let k = 0; k < 3; k++) {
+      const a = -Math.PI / 2 + k * (Math.PI * 2 / 3) + Math.PI / 2;
+      t.box(b, 0.02 * sc + Math.cos(a) * 0.10 * sc, 0.55 * sc + Math.sin(a) * 0.10 * sc, -0.345 * sc, 0.10 * sc, 0.10 * sc, 0.02 * sc, [1.6, 1.3, 0.45], { yaw: 0.78 });
+    }
+    t.box(b, 0.02 * sc, 0.36 * sc, -0.35 * sc, 0.12 * sc, 0.14 * sc, 0.02 * sc, hx('#d33c3c'));
   }
-  // scabbard
-  t.box(b, -0.22 * sc, 0.34 * sc, -0.16 * sc, 0.045 * sc, 0.55 * sc, 0.045 * sc, hx('#3a2a1c'), { yaw: 0.25 });
-  // sword (swing pose rotates blade around the shoulder)
+
+  // ---- scabbard + sheathed Master Sword diagonally across the back ----
+  t.cyl(b, -0.20 * sc, 0.32 * sc, -0.20 * sc, 0.035 * sc, 0.03 * sc, 0.55 * sc, hx('#3a2a1c'), { seg: 8 });
+  // blade rise above the right shoulder
+  t.cyl(b, 0.18 * sc, 0.82 * sc, -0.26 * sc, 0.04 * sc, 0.03 * sc, 0.46 * sc, SILVER, { seg: 8 });
+  t.box(b, 0.18 * sc, 0.80 * sc, -0.27 * sc, 0.28 * sc, 0.055 * sc, 0.055 * sc, GOLD, { yaw: 0.5 });
+  t.cyl(b, 0.18 * sc, 0.84 * sc, -0.26 * sc, 0.035 * sc, 0.03 * sc, 0.12 * sc, hx('#2c2a7a'), { seg: 8 });
+
+  // ---- drawn sword swing animation ----
   if (swing) {
-    const ang = Math.sin(time * 16) * 1.1;
-    t.box(b, 0.30 * sc + Math.sin(ang) * 0.25 * sc, 0.72 * sc + Math.cos(ang) * 0.16 * sc, 0.20 * sc + Math.cos(ang) * 0.34 * sc, 0.08 * sc, 0.05 * sc, 0.78 * sc, SILVER, { yaw: ang });
-    t.box(b, 0.30 * sc + Math.sin(ang) * 0.2 * sc, 0.72 * sc, 0.14 * sc + Math.cos(ang) * 0.26 * sc, 0.14 * sc, 0.06 * sc, 0.07 * sc, GOLD, { yaw: ang });
-  } else if (!shield) {
-    t.box(b, 0.20 * sc, 0.95 * sc, -0.22 * sc, 0.06 * sc, 0.78 * sc, 0.035 * sc, SILVER, { yaw: 0.32 });
-    t.box(b, 0.10 * sc, 1.34 * sc, -0.28 * sc, 0.20 * sc, 0.06 * sc, 0.06 * sc, GOLD, { yaw: 0.32 });
+    const ang = Math.sin(time * 16) * 1.15;
+    const bx = 0.34 * sc + Math.sin(ang) * 0.22 * sc;
+    const by = 0.76 * sc + Math.cos(ang) * 0.14 * sc;
+    const bz = 0.20 * sc + Math.cos(ang) * 0.40 * sc;
+    t.box(b, bx, by, bz, 0.075 * sc, 0.055 * sc, 0.90 * sc, SILVER, { yaw: ang });
+    t.box(b, bx - Math.sin(ang) * 0.5 * sc, by - 0.5 * sc, bz - Math.cos(ang) * 0.5 * sc, 0.08 * sc, 0.05 * sc, 0.38 * sc, SILVER, { yaw: ang });
+    t.box(b, 0.34 * sc + Math.sin(ang) * 0.12 * sc, 0.76 * sc, 0.16 * sc + Math.cos(ang) * 0.22 * sc, 0.20 * sc, 0.06 * sc, 0.08 * sc, GOLD, { yaw: ang });
   }
 }
 
@@ -669,6 +724,97 @@ export function buildZoneActors(b, zoneId, era, data, time) {
       addProp(b, 'poe_spot', x, y, z, yaw, time);
     }
     idx++;
+  }
+}
+
+// ---------------------------------------------------------------- Animated ambient actors (idle / bob / patrol)
+export function buildAmbientActors(b, zoneId, era, time) {
+  const T = time;
+  if (zoneId === 0) {
+    const kids = [
+      [-5.2, 6.2, '#3aa05a', '#7b5232'], [3.4, -3.6, '#4fa6c8', '#d6c26a'], [6.2, 2.4, '#d6553c', '#a34b2a'],
+      [-7.2, 2.2, '#d6a648', '#495a7a'], [4.6, 8.4, '#8a68c0', '#7b5232'], [-2.6, 9.6, '#5fbf7a', '#c98a4a'],
+    ];
+    for (let i = 0; i < kids.length; i++) {
+      const [bx, bz, col, hair] = kids[i];
+      const a = T * (0.45 + i * 0.07) + i * 1.7;
+      const x = bx + Math.cos(a) * 1.25;
+      const z = bz + Math.sin(a) * 1.05;
+      const yaw = Math.atan2(Math.cos(a), -Math.sin(a) * 0.8);
+      const bob = Math.abs(Math.sin(T * 5.5 + i * 0.9)) * 0.035;
+      addNpc(b, 'kokiri', x, bob, z, yaw, T, { color: col, hair });
+    }
+    // Saria strolling the south-west meadow
+    const sx = -8.2 + Math.cos(T * 0.35) * 1.8, sz = 11.2 + Math.sin(T * 0.30) * 1.3;
+    addNpc(b, 'saria', sx, Math.abs(Math.sin(T * 4.2)) * 0.03, sz, Math.atan2(Math.cos(T * 0.35), -Math.sin(T * 0.30)), T);
+    // Mido pacing his guard post at the north gate
+    const mz = -13.6 + Math.sin(T * 0.75) * 0.9;
+    addNpc(b, 'mido', 4.9, Math.abs(Math.sin(T * 5.0)) * 0.02, mz, Math.sin(T * 0.75) > 0 ? 0 : Math.PI, T);
+    // two animated Deku Babas near the perimeter trail
+    addEnemy(b, 'deku_baba', -10.4, 0, -12.2, 0.5, T);
+    addEnemy(b, 'deku_baba', 9.4, 0, 8.4, 2.3, T);
+  } else if (zoneId === 3) {
+    // Peahats orbiting the meadows
+    for (const [bx, bz, r, sp] of [[-13, 13, 4.2, 0.45], [21, -21, 5.0, 0.38], [-32, -14, 4.0, 0.50]]) {
+      const a = T * sp;
+      addEnemy(b, 'peahat', bx + Math.cos(a) * r, 0.1 + Math.sin(T * 2 + bx) * 0.2, bz + Math.sin(a) * r, a, T);
+    }
+    // Keese flock circling over the road
+    for (let i = 0; i < 3; i++) {
+      const a = T * 0.7 + i * 2.1;
+      addEnemy(b, 'keese', 6 + Math.cos(a) * 4.6, 0.2 + Math.sin(T * 3 + i) * 0.5, 8 + Math.sin(a) * 4.2, a, T);
+    }
+    if (era === 1) {
+      addEnemy(b, 'poe', -17 + Math.sin(T * 0.4) * 3.0, 0.0, -12 + Math.cos(T * 0.4) * 2.0, 0, T);
+    } else {
+      // Lon Lon cow / cucco-like critter bobbing on the pasture
+      addProp(b, 'heart', 14.0 + Math.sin(T * 0.6) * 1.2, 0.0, 16.0 + Math.cos(T * 0.6) * 1.0, 0, T);
+    }
+  } else if (zoneId === 5) {
+    // Townsfolk strolling the market square on a circular promenade
+    const folk = [['shopkeeper', '#7a5a8a', 8.8, 0.35], ['shopkeeper', '#3a78b8', 10.6, 0.30], ['guard', '#4a4f8a', 7.4, 0.40], ['shopkeeper', '#b06a4a', 11.2, 0.28]];
+    for (let i = 0; i < folk.length; i++) {
+      const [kind, col, r, sp] = folk[i];
+      const a = T * sp + i * 1.57;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const yaw = Math.atan2(Math.cos(a), -Math.sin(a));
+      const bob = Math.abs(Math.sin(T * 6 + i)) * 0.03;
+      addNpc(b, kind, x, bob, z, Math.atan2(-Math.sin(a) * r * sp, Math.cos(a) * r * sp), T, { color: col });
+    }
+    if (era === 1) {
+      addEnemy(b, 'redead', -5 + Math.sin(T * 0.3) * 1.2, 0, 6 + Math.cos(T * 0.3) * 0.8, T * 0.3, T);
+      addEnemy(b, 'redead', 6 + Math.cos(T * 0.25) * 1.0, 0, -7 + Math.sin(T * 0.25) * 0.9, T * 0.25, T);
+    } else {
+      addNpc(b, 'malon', -4 + Math.sin(T * 0.5) * 0.8, Math.abs(Math.sin(T * 4)) * 0.03, -7, T * 0.5, T);
+    }
+  } else if (zoneId === 4) {
+    // Lon Lon Ranch: Epona trotting the corral + Malon near the barn
+    const a = T * 0.35;
+    addEpona(b, { px: Math.cos(a) * 6.0, py: 0, pz: 22 + Math.sin(a) * 4.2, yaw: Math.atan2(-Math.sin(a), Math.cos(a) * 0.7), time: T, speed: 2.2, tel: {} }, false);
+    addNpc(b, 'malon', -3 + Math.sin(T * 0.4) * 1.0, Math.abs(Math.sin(T * 4)) * 0.03, 19.5, T * 0.4, T);
+  } else if (zoneId === 8) {
+    for (let i = 0; i < 3; i++) {
+      const a = T * (0.3 + i * 0.06) + i * 2.4;
+      addNpc(b, 'shopkeeper', Math.cos(a) * (7 + i * 1.5), Math.abs(Math.sin(T * 5 + i)) * 0.03, Math.sin(a) * (7 + i * 1.5), a + Math.PI / 2, T, { color: ['#d6a648', '#4fa6c8', '#b06a4a'][i] });
+    }
+    addEnemy(b, 'peahat', 6 + Math.cos(T * 0.4) * 3, 1.5, -6 + Math.sin(T * 0.4) * 3, T, T);
+  } else if (zoneId === 14) {
+    for (let i = 0; i < 2; i++) {
+      const a = T * (0.35 + i * 0.1) + i * 2.8;
+      addNpc(b, 'zora', Math.cos(a) * 5.2, 0.05 + Math.sin(T * 2 + i) * 0.08, Math.sin(a) * 5.2, a, T);
+    }
+  } else if (zoneId === 2) {
+    addNpc(b, 'saria', Math.sin(T * 0.4) * 1.4, 3.5 + Math.abs(Math.sin(T * 4)) * 0.02, -14.5, T * 0.4, T);
+  } else if (zoneId === 13) {
+    addEnemy(b, 'deku_baba', 6, 0, -6, 0.4, T);
+    addEnemy(b, 'keese', -8, 1.0, 4, 1.0, T);
+  } else if (zoneId === 10) {
+    addNpc(b, 'goron', 3 + Math.sin(T * 0.4) * 1.2, 6, -3, T * 0.4, T);
+    addEnemy(b, 'lizalfos', -7 + Math.sin(T * 0.5) * 1.4, 6, -5, T * 0.5, T);
+  } else if (zoneId === 11) {
+    addNpc(b, 'goron', -6 + Math.cos(T * 0.35) * 1.4, 0, 4 + Math.sin(T * 0.35) * 1.2, T * 0.35, T);
+  } else if (zoneId === 16) {
+    addEnemy(b, 'keese', 8 + Math.cos(T * 0.6) * 5, 2.0 + Math.sin(T * 2.2) * 0.5, 6 + Math.sin(T * 0.6) * 4, T, T);
   }
 }
 

@@ -89,6 +89,12 @@ export class OcarinaAudioEngine {
   #agcGain = 1.0;
   #padPhase = 0;
   #silentRun = 0;
+  #ambZone = 0;
+  #ambMoving = false;
+  #ambT = 0;
+  #ambR = 0x1234567;
+  #ambNoise = 0;
+  #stepT = 0;
   #analyser = null;
   #workletNode = null;
   #workletLoading = false;
@@ -776,8 +782,57 @@ export class OcarinaAudioEngine {
     }
   }
 
+  setAmbient(zone, moving) {
+    this.#ambZone = zone | 0;
+    this.#ambMoving = Boolean(moving);
+  }
+
+  #ambientSample() {
+    this.#ambT++;
+    const tt = this.#ambT / 48000;
+    this.#ambR = (this.#ambR * 1664525 + 1013904223) >>> 0;
+    const white = this.#ambR / 2147483648 - 1;
+    this.#ambNoise += (white - this.#ambNoise) * 0.07;
+    const z = this.#ambZone;
+    const forest = z === 0 || z === 1 || z === 2 || z === 4 || z === 13 || z === 14 || z === 15 || z === 16 || z === 20;
+    const field = z === 3 || z === 17 || z === 18 || z === 19;
+    const lava = z === 10 || z === 11 || z === 12 || z === 27 || z === 32;
+    const dun = z >= 21 && z <= 32;
+    let amb = 0;
+    if (forest) {
+      for (let i = 0; i < 3; i++) {
+        const ph = tt * (0.21 + i * 0.07) + i * 1.7;
+        const gate = Math.pow(Math.max(0, Math.sin(ph * 6.2831853)), 14);
+        const note = Math.sin(2 * Math.PI * (2100 + i * 420 + 350 * Math.sin(2 * Math.PI * 7 * tt)) * tt);
+        amb += gate * note * 0.030;
+      }
+      amb += this.#ambNoise * 0.045 * (0.6 + 0.4 * Math.sin(tt * 2.1));
+    } else if (field) {
+      amb += this.#ambNoise * 0.045 * (0.5 + 0.5 * Math.sin(tt * 0.7));
+      const gate = Math.pow(Math.max(0, Math.sin(tt * 0.35 + 0.4)), 12);
+      amb += gate * Math.sin(2 * Math.PI * 2600 * tt) * 0.022;
+    } else if (lava) {
+      amb += white * 0.010 * (0.5 + 0.5 * Math.sin(tt * 5.3)) + this.#ambNoise * 0.03;
+    } else if (dun) {
+      const gate = Math.pow(Math.max(0, Math.sin(tt * 0.9 + 1)), 24);
+      amb += gate * Math.sin(2 * Math.PI * 1500 * tt) * 0.035 + this.#ambNoise * 0.02;
+    }
+    if (this.#ambMoving) {
+      if (this.#stepT <= 0) this.#stepT = 0.42;
+      if (this.#stepT > 0) {
+        const age = 0.42 - this.#stepT;
+        const env = Math.exp(-age * 32);
+        const soft = forest ? 1.0 : 1.35;
+        amb += (Math.sin(2 * Math.PI * 108 * tt) * 0.055 + white * 0.045) * env * soft;
+        this.#stepT -= 1 / 48000;
+      }
+    }
+    return amb;
+  }
+
   #shapeSample(s) {
     if (!Number.isFinite(s)) s = 0;
+    const amb = this.#ambientSample();
     const a = Math.abs(s);
     if (a < 0.018) {
       this.#silentRun++;
@@ -786,11 +841,12 @@ export class OcarinaAudioEngine {
         this.#padPhase += (2 * Math.PI * 110) / 48000;
         if (this.#padPhase > 2 * Math.PI) this.#padPhase -= 2 * Math.PI;
         const mix = Math.sin(this.#padPhase) * 0.6 + Math.sin(this.#padPhase * 2) * 0.25 + Math.sin(this.#padPhase * 3) * 0.12;
-        return mix * 0.42 * ramp;
+        return mix * 0.42 * ramp + amb;
       }
     } else {
       this.#silentRun = 0;
     }
+    s += amb;
     const p = s * s;
     this.#agcEnv += (p - this.#agcEnv) * 0.0007;
     const env = Math.sqrt(Math.max(this.#agcEnv, 0.000004));
@@ -907,6 +963,9 @@ export class OcarinaAudioEngine {
     this.#agcGain = 1.0;
     this.#padPhase = 0;
     this.#silentRun = 0;
+    this.#ambT = 0;
+    this.#ambNoise = 0;
+    this.#stepT = 0;
     this.#preWorkletQueue.length = 0;
     this.#batchFill = 0;
     this.#nextTime = 0;

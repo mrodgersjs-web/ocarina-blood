@@ -9,7 +9,7 @@ import { mat4Perspective, mat4LookAt, mat4Multiply, mat4Identity, clamp, lerp, s
 import { createProceduralTextures } from './gl-textures.js';
 import { MeshBuilder, packBuckets } from './gl-geometry.js';
 import { buildZoneWorld, TITLE_ZONE } from './gl-world.js';
-import { buildCharacters } from './gl-characters.js';
+import { buildCharacters, buildAmbientActors } from './gl-characters.js';
 import { GlOverlayUi } from './gl-ui.js';
 import { ZONE_DATA } from './zone-data.js';
 
@@ -344,7 +344,7 @@ void main() {
   col = pow(col, vec3(1.0 / 2.2));
   // vivid but controlled saturation
   float luma = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(luma), col, 1.18);
+  col = mix(vec3(luma), col, 1.24);
   vec2 p = vUv * 2.0 - 1.0;
   col *= 1.0 - uVignette * dot(p, p) * 0.38;
   outColor = vec4(col, 1.0);
@@ -711,7 +711,7 @@ export class GlRenderer {
     const ambNight = [0.12, 0.17, 0.30];
     let ambient = mix3(ambNight, ambDay, day);
     ambient = mix3(ambient, ambSet, Math.min(1, sunset * 0.7));
-    const fogDay = [0.78, 0.87, 0.95];
+    const fogDay = [0.66, 0.82, 0.94];
     const fogSet = [0.95, 0.58, 0.34];
     const fogNight = [0.08, 0.11, 0.20];
     let fog = mix3(fogNight, fogDay, day);
@@ -807,6 +807,7 @@ export class GlRenderer {
     const dyn = new MeshBuilder();
     if (!isTitle) {
       buildCharacters(dyn, { px, py, pz, yaw: rawYaw, tel, time: this.time, world: this.world, mode });
+      if (tel) buildAmbientActors(dyn, tel.zone_id | 0, tel.era | 0, this.time);
     } else {
       const t = tel || {};
       buildCharacters(dyn, {
@@ -1049,7 +1050,7 @@ export class GlRenderer {
     gl.uniform1i(this.uPost.uBloom, 1);
     gl.uniform2f(this.uPost.uTexel, 1 / this.width, 1 / this.height);
     gl.uniform1f(this.uPost.uBloomStrength, 0.95);
-    gl.uniform1f(this.uPost.uExposure, 1.34);
+    gl.uniform1f(this.uPost.uExposure, 1.24);
     gl.uniform1f(this.uPost.uTod, tod);
     gl.uniform1f(this.uPost.uVignette, 0.32);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
