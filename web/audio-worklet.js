@@ -6,7 +6,7 @@
 
 const RING_SIZE = 4096;
 const RING_MASK = RING_SIZE - 1;
-const PREFILL_SAMPLES = 1600; // 33.3ms @ 48kHz
+const PREFILL_SAMPLES = 800;  // 16.7ms @ 48kHz
 const OVERRUN_MAX = 3200;     // 66.7ms @ 48kHz
 const OVERRUN_TARGET = 2048;  // 42.7ms @ 48kHz
 
@@ -93,7 +93,7 @@ class OcarinaPcmProcessor extends AudioWorkletProcessor {
       this.primed = false;
       this.fracPos = 0;
       for (let i = 0; i < len; i++) {
-        this.lastSample *= 0.92;
+        this.lastSample *= 0.999;
         if (Math.abs(this.lastSample) < 1e-5) this.lastSample = 0;
         out[i] = this.lastSample;
       }
@@ -113,8 +113,8 @@ class OcarinaPcmProcessor extends AudioWorkletProcessor {
           this.lastSample = s;
           out[i] = s;
         } else {
-          this.primed = false;
-          this.lastSample *= 0.92;
+          // Brief underrun: fade the last sample but keep primed so the next frame resumes instantly
+          this.lastSample *= 0.999;
           if (Math.abs(this.lastSample) < 1e-5) this.lastSample = 0;
           out[i] = this.lastSample;
         }
@@ -147,9 +147,8 @@ class OcarinaPcmProcessor extends AudioWorkletProcessor {
           this.lastSample = s;
           out[i] = s;
         } else {
-          this.primed = false;
           this.fracPos = 0;
-          this.lastSample *= 0.92;
+          this.lastSample *= 0.999;
           if (Math.abs(this.lastSample) < 1e-5) this.lastSample = 0;
           out[i] = this.lastSample;
         }

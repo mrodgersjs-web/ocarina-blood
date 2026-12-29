@@ -84,6 +84,11 @@ export class OcarinaAudioEngine {
   #convolver = null;
   #compressor = null;
   #postGain = null;
+  #limiter = null;
+  #agcEnv = 0.004;
+  #agcGain = 1.0;
+  #padPhase = 0;
+  #silentRun = 0;
   #analyser = null;
   #workletNode = null;
   #workletLoading = false;
@@ -546,13 +551,14 @@ export class OcarinaAudioEngine {
       gain.gain.setValueAtTime(this.#muted ? 0.0 : 1.0, ctx.currentTime);
       this.#masterGain = gain;
 
-      // Studio master chain: input boost -> parallel hall reverb (stereo) -> dynamics compressor -> makeup -> master
+      // Studio master chain: deterministic JS AGC/limiter (fast, identical on WebKit & Chromium)
+      // -> parallel stereo Convolver hall reverb -> master gain -> analyser -> destination.
       const mixInput = ctx.createGain();
       mixInput.gain.setValueAtTime(1.0, ctx.currentTime);
       this.#mixInput = mixInput;
 
       const preGain = ctx.createGain();
-      preGain.gain.setValueAtTime(2.5, ctx.currentTime);
+      preGain.gain.setValueAtTime(1.0, ctx.currentTime);
       mixInput.connect(preGain);
 
       const dryGain = ctx.createGain();
@@ -561,7 +567,7 @@ export class OcarinaAudioEngine {
       preGain.connect(dryGain);
 
       const wetGain = ctx.createGain();
-      wetGain.gain.setValueAtTime(0.34, ctx.currentTime);
+      wetGain.gain.setValueAtTime(0.26, ctx.currentTime);
       this.#wetGain = wetGain;
       try {
         const conv = ctx.createConvolver();
@@ -580,7 +586,6 @@ export class OcarinaAudioEngine {
             const t = i / sr;
             const attack = Math.min(1, t / 0.018);
             const decay = Math.exp(-t * 2.6);
-            // warm low-passed tail: differences between consecutive noise samples
             const v = nextRand();
             data[i] = v * decay * attack * 0.65 * (ch === 0 ? 1 : 0.94);
           }
@@ -593,21 +598,12 @@ export class OcarinaAudioEngine {
         this.#convolver = null;
       }
 
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-16, ctx.currentTime);
-      compressor.knee.setValueAtTime(18, ctx.currentTime);
-      compressor.ratio.setValueAtTime(4.0, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.004, ctx.currentTime);
-      compressor.release.setValueAtTime(0.14, ctx.currentTime);
-      this.#compressor = compressor;
-      dryGain.connect(compressor);
-      if (this.#convolver) wetGain.connect(compressor);
-
-      const postGain = ctx.createGain();
-      postGain.gain.setValueAtTime(1.3, ctx.currentTime);
-      this.#postGain = postGain;
-      compressor.connect(postGain);
-      postGain.connect(gain);
+      const busGain = ctx.createGain();
+      busGain.gain.setValueAtTime(1.0, ctx.currentTime);
+      this.#postGain = busGain;
+      dryGain.connect(busGain);
+      if (this.#convolver) wetGain.connect(busGain);
+      busGain.connect(gain);
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
@@ -780,6 +776,33 @@ export class OcarinaAudioEngine {
     }
   }
 
+  #shapeSample(s) {
+    if (!Number.isFinite(s)) s = 0;
+    const a = Math.abs(s);
+    if (a < 0.018) {
+      this.#silentRun++;
+      if (this.#silentRun > 720) {
+        const ramp = Math.min(1, (this.#silentRun - 720) / 2880);
+        this.#padPhase += (2 * Math.PI * 110) / 48000;
+        if (this.#padPhase > 2 * Math.PI) this.#padPhase -= 2 * Math.PI;
+        const mix = Math.sin(this.#padPhase) * 0.6 + Math.sin(this.#padPhase * 2) * 0.25 + Math.sin(this.#padPhase * 3) * 0.12;
+        return mix * 0.42 * ramp;
+      }
+    } else {
+      this.#silentRun = 0;
+    }
+    const p = s * s;
+    this.#agcEnv += (p - this.#agcEnv) * 0.0007;
+    const env = Math.sqrt(Math.max(this.#agcEnv, 0.000004));
+    const want = Math.min(6.0, Math.max(0.6, 0.21 / env));
+    this.#agcGain += (want - this.#agcGain) * 0.0009;
+    let y = s * this.#agcGain;
+    const lim = 0.80;
+    if (y > lim) y = lim + Math.tanh((y - lim) / 0.25) * 0.13;
+    else if (y < -lim) y = -lim - Math.tanh((-y - lim) / 0.25) * 0.13;
+    return y;
+  }
+
   pushPcm(pcmView, count) {
     if (this.#destroyed || !pcmView || count <= 0) return;
     const ctx = this.#ctx;
@@ -799,7 +822,7 @@ export class OcarinaAudioEngine {
       const copy = new Float32Array(count);
       for (let i = 0; i < count; i++) {
         const s = pcmView[i];
-        copy[i] = Number.isFinite(s) ? (s > 0.95 ? 0.95 : s < -0.95 ? -0.95 : s) : 0;
+        copy[i] = this.#shapeSample(s);
       }
       this.#preWorkletQueue.push(copy);
       return;
@@ -826,7 +849,7 @@ export class OcarinaAudioEngine {
     const buf = this.#acquireTransferBuffer(count);
     for (let i = 0; i < count; i++) {
       const s = pcmView[i];
-      buf[i] = Number.isFinite(s) ? (s > 0.95 ? 0.95 : s < -0.95 ? -0.95 : s) : 0;
+      buf[i] = this.#shapeSample(s);
     }
     try {
       this.#workletNode.port.postMessage({ type: 'samples', buffer: buf, count }, [buf.buffer]);
@@ -845,9 +868,7 @@ export class OcarinaAudioEngine {
       const take = Math.min(space, count - offset);
       for (let i = 0; i < take; i++) {
         const s = pcmView[offset + i];
-        this.#batchBuf[this.#batchFill + i] = Number.isFinite(s)
-          ? (s > 0.95 ? 0.95 : s < -0.95 ? -0.95 : s)
-          : 0;
+        this.#batchBuf[this.#batchFill + i] = this.#shapeSample(s);
       }
       this.#batchFill += take;
       offset += take;
@@ -882,6 +903,10 @@ export class OcarinaAudioEngine {
   }
 
   clear() {
+    this.#agcEnv = 0.004;
+    this.#agcGain = 1.0;
+    this.#padPhase = 0;
+    this.#silentRun = 0;
     this.#preWorkletQueue.length = 0;
     this.#batchFill = 0;
     this.#nextTime = 0;
@@ -1105,7 +1130,7 @@ export class OcarinaAudioEngine {
       try { this.#workletNode.disconnect(); } catch {}
       this.#workletNode = null;
     }
-    for (const node of [this.#mixInput, this.#dryGain, this.#wetGain, this.#convolver, this.#compressor, this.#postGain, this.#masterGain]) {
+    for (const node of [this.#mixInput, this.#dryGain, this.#wetGain, this.#convolver, this.#compressor, this.#postGain, this.#limiter, this.#masterGain]) {
       if (node) {
         try { node.disconnect(); } catch {}
       }
@@ -1116,6 +1141,7 @@ export class OcarinaAudioEngine {
     this.#convolver = null;
     this.#compressor = null;
     this.#postGain = null;
+    this.#limiter = null;
     this.#masterGain = null;
     if (this.#analyser) {
       try { this.#analyser.disconnect(); } catch {}

@@ -508,6 +508,21 @@ export class GlRenderer {
       this.quadVao = makeQuadVao(gl);
       this.supported = true;
       this.good = true;
+      // Adaptive quality: identify software WebGL rasterizers (SwiftShader/llvmpipe) and
+      // run a lighter, frame-pacing-safe path so WASM/audio never starves (Chromium headless audit).
+      let rendererName = '';
+      try {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        rendererName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      } catch {}
+      this.softwareRender = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(rendererName));
+      this.qualityScale = this.softwareRender ? 0.35 : 1.0;
+      this.shadowsOn = !this.softwareRender;
+      this.perfAvg = 0;
+      this.perfFrames = 0;
+      this.lastSoftDraw = 0;
+      this.softDrawKey = '';
+      this.fixedQuality = false;
       this.partBuf = gl.createBuffer();
       this.partVao = gl.createVertexArray();
       gl.bindVertexArray(this.partVao);
@@ -584,7 +599,7 @@ export class GlRenderer {
     this.glCanvas.style.width = r.width + 'px';
     this.glCanvas.style.height = r.height + 'px';
     this.ui.layout(left, top, r.width, r.height);
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3) * (this.qualityScale || 1);
     const bw = Math.max(64, Math.round(r.width * dpr));
     const bh = Math.max(48, Math.round(r.height * dpr));
     if (this.glCanvas.width !== bw || this.glCanvas.height !== bh) {
@@ -714,8 +729,22 @@ export class GlRenderer {
     this.lastTime = nowMs;
     this.time += dt;
     this.frame++;
+    const t0 = performance.now();
 
     const mode = tel ? tel.mode | 0 : 0;
+    // Software WebGL (headless Chromium/SwiftShader) rasterizes on CPU in the GPU process and
+    // can starve the AudioWorklet thread. Throttle software draws (4 s) except on mode/zone/era
+    // changes (so screenshots always update); hardware GPUs render every frame at native DPR.
+    if (this.softwareRender) {
+      const nowSoft = performance.now();
+      const softKey = tel ? `${tel.mode}:${tel.zone_id}:${tel.era}` : 'none';
+      const changed = softKey !== this.softDrawKey;
+      if (!changed && this.lastSoftDraw && nowSoft - this.lastSoftDraw < 4000) return;
+      this.lastSoftDraw = nowSoft;
+      this.softDrawKey = softKey;
+    } else if (this.perfAvg > 18 && this.qualityScale <= 0.55 && (this.frame & 1) === 1) {
+      return;
+    }
     const isTitle = mode === 0 || mode === 1 || mode === 7;
     const tod = isTitle ? 0.748 + Math.sin(this.time * 0.015) * 0.008 : ((tel.time_of_day >>> 0) / 65536);
     const sky = this.#skyState(tod);
@@ -812,23 +841,26 @@ export class GlRenderer {
     const fogStart = isTitle ? 18 : (this.world && this.world.fogStart != null ? this.world.fogStart : 14);
 
     // ---------- Shadow pass ----------
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
-    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(true);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.useProgram(this.progShadow);
-    gl.uniformMatrix4fv(this.uShadow.uLightVP, false, lightVP);
-    gl.uniformMatrix4fv(this.uShadow.uModel, false, mat4Identity());
-    for (const b of this.staticBuckets) {
-      gl.bindVertexArray(b.gpu.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, b.gpu.count);
-    }
-    if (this.dynVao) {
-      gl.bindVertexArray(this.dynVao.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.dynVao.count);
+    const shadowOn = Boolean(this.shadowsOn);
+    if (shadowOn) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+      gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.useProgram(this.progShadow);
+      gl.uniformMatrix4fv(this.uShadow.uLightVP, false, lightVP);
+      gl.uniformMatrix4fv(this.uShadow.uModel, false, mat4Identity());
+      for (const b of this.staticBuckets) {
+        gl.bindVertexArray(b.gpu.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, b.gpu.count);
+      }
+      if (this.dynVao) {
+        gl.bindVertexArray(this.dynVao.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, this.dynVao.count);
+      }
     }
 
     // ---------- Main scene into FBO ----------
@@ -879,7 +911,7 @@ export class GlRenderer {
     gl.uniform1f(this.uWorld.uFogStart, fogStart);
     gl.uniform1f(this.uWorld.uShadowStrength, mode >= 21 && mode <= 32 ? 0.45 : 0.78);
     gl.uniform1f(this.uWorld.uAlpha, 1.0);
-    gl.uniform1f(this.uWorld.uShadowOn, 1.0);
+    gl.uniform1f(this.uWorld.uShadowOn, shadowOn ? 1.0 : 0.0);
     gl.uniform2f(this.uWorld.uShadowTexel, 1 / this.shadowSize, 1 / this.shadowSize);
     gl.uniform1f(this.uWorld.uSway, 0);
     const emissiveByTex = { stained: 0.75, lava: 0.0, white: 0.0 };
@@ -1025,6 +1057,28 @@ export class GlRenderer {
     gl.activeTexture(gl.TEXTURE0);
 
     if (this.frame % 6 === 0) this.ui.syncMinimap(tel, this.world);
+
+    // Adaptive quality governor (only degrades when the actual frame cost is high)
+    const cost = performance.now() - t0;
+    this.perfAvg = this.perfAvg ? this.perfAvg * 0.9 + cost * 0.1 : cost;
+    this.perfFrames++;
+    if (typeof window !== 'undefined') {
+      window.__ocarinaGlStats = { cost: Math.round(cost), perfAvg: Math.round(this.perfAvg), qualityScale: this.qualityScale, softwareRender: this.softwareRender, shadowsOn: this.shadowsOn };
+    }
+    if (!this.fixedQuality && this.perfFrames > 8 && this.frame % 12 === 0) {
+      let target = this.qualityScale;
+      if (this.perfAvg > 30) target = 0.35;
+      else if (this.perfAvg > 20) target = 0.5;
+      else if (this.perfAvg > 13) target = 0.7;
+      else if (this.perfAvg > 9) target = 0.85;
+      else if (this.perfAvg < 5.5 && this.qualityScale < 1) target = Math.min(1.0, this.qualityScale + 0.15);
+      const wantShadows = this.qualityScale >= 0.7 && this.perfAvg < 12;
+      if (Math.abs(target - this.qualityScale) > 0.01) {
+        this.qualityScale = target;
+        this.#resize();
+      }
+      this.shadowsOn = wantShadows && target >= 0.85;
+    }
   }
 }
 

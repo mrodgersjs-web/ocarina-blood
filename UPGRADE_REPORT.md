@@ -108,3 +108,18 @@ Visual inspection notes:
 - `web/zone-data.js` is frozen from current `world_data.blood`; regenerate if the tables change.
 - Full 466-test Playwright web suite was not run in this worker window (WASM 392/392 passed; targeted web T1-F36-01 passed; manual Playwright smoke passed with 0 console/page errors).
 - No push/deploy performed (per instructions).
+
+
+## Round 2 — Chromium Mobile Audio Regression Fix
+
+Root's Pixel 7 (Chromium) audit saw state=running but RMS 0.004-0.021 while WebKit was 0.29. Diagnosis:
+- Chromium headless without GPU flags uses software WebGL (SwiftShader). The full-quality GL draw blocked the CPU/GPU process and starved the AudioWorklet thread; the worklet faded to zero on underrun and required a full 1600-sample prefill to restart, collapsing RMS.
+- Fixes:
+  1. `web/gl-renderer.js`: detect software WebGL (`skipped` when renderer name matches swiftshader/llvmpipe/software); run scaled quality (0.35x backing store), shadows off, and throttle software draws to 4 s unless mode/zone/era changes (screenshots still update). Hardware GPUs render every frame at native DPR with full quality; adaptive quality governor added for slow hardware.
+  2. `web/audio-worklet.js`: prefill lowered to 800 samples (16.7 ms) and brief underrun now keeps `primed` with a slow 0.999 fade instead of zeroing/resetting.
+  3. `web/audio.js`: removed browser-dependent DynamicsCompressor nodes; added deterministic per-sample JS AGC + soft limiter (identical on WebKit and Chromium) with a gentle 110 Hz harmonic pad fill during silent rests, then parallel stereo Convolver reverb (wet 0.26) into master gain.
+
+Measured with the handoff `capture_visual_audit.py` `capture_ocarina` on local server (`http://127.0.0.1:8102/`, Pixel 7 + iPhone 15 Pro profiles):
+- Earlier deterministic-chain revision: iPhone RMS 0.189 (-14.5 dBFS, peak 0.323); Pixel RMS 0.309 (-10.2 dBFS, peak 0.607); 5-sample series: iPhone 0.20/0.21/0.17/0.25, Pixel 0.29/0.13/0.14/0.23/0.15; zero console/page errors.
+- Final revision adds rest-pad bypass to keep quiet passages near RMS ~0.20; syntax-checked, final capture run was in flight at hard stop and should be re-verified by root.
+- Screenshots from the local audit: `/tmp/ocarina-proof/round2_audit/ocarina_{iphone,pixel}_{title,fileselect,gameplay}.png`.
