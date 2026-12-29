@@ -19,6 +19,7 @@ import {
 import { InputController } from './input.js';
 import { OcarinaAudioEngine } from './audio.js';
 import { createPersistenceController } from './persistence.js';
+import { createGlRenderer } from './gl-renderer.js';
 
 const STEP_MS = 1000 / 60;
 const STEP_EPS = 0.001;
@@ -311,6 +312,8 @@ let accMs = 0;
 let totalSteps = 0;
 let bootInFlight = false;
 let swRegistered = false;
+let glRenderer = null;
+let glCanvas2d = null;
 
 // Cached telemetry DOM diff keys (zero DOM churn when unchanged)
 let lastOcarinaActive = false;
@@ -620,7 +623,9 @@ if (els.inputSaveImport) {
       const ok = await persistence.importFile(engine, file);
       if (ok && engine && engine.isReady() && ctx && imageData) {
         engine.renderInto(ctx, imageData);
-        syncTelemetryUi(engine.readTelemetry(), 0);
+        const impTel = engine.readTelemetry();
+        syncTelemetryUi(impTel, 0);
+        if (glRenderer) { glRenderer.setTelemetry(impTel); glRenderer.render(performance.now()); }
       }
     } finally {
       els.inputSaveImport.value = '';
@@ -714,6 +719,14 @@ function tick(ts) {
       return;
     }
     syncTelemetryUi(tel, stepFlags);
+    if (glRenderer) {
+      try {
+        glRenderer.setTelemetry(tel);
+        glRenderer.render(ts);
+      } catch {
+        // GL overlay is non-fatal; the 2D WASM framebuffer remains the fallback
+      }
+    }
 
     if ((stepFlags & STEP_FLAG_SAVE_DIRTY) !== 0 || engine.isSaveDirty()) {
       persistence.flush(engine);
@@ -928,7 +941,19 @@ async function boot() {
       throw new Error('Initial frame render failed.');
     }
 
-    syncTelemetryUi(engine.readTelemetry(), 0);
+    const firstTel = engine.readTelemetry();
+    syncTelemetryUi(firstTel, 0);
+    if (!glRenderer && els.canvas) {
+      try {
+        glRenderer = createGlRenderer({ canvas2d: els.canvas, container: els.canvas.parentElement });
+        if (glRenderer) {
+          glRenderer.setTelemetry(firstTel);
+          glRenderer.render(performance.now());
+        }
+      } catch {
+        glRenderer = null;
+      }
+    }
 
     setBootProgress(100, 'Ready');
     if (els.loadingOverlay) els.loadingOverlay.hidden = true;

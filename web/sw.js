@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ocarina-blood-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 
 const PRECACHE_PATHS = [
   './',
@@ -11,6 +11,14 @@ const PRECACHE_PATHS = [
   './audio.js',
   './audio-worklet.js',
   './persistence.js',
+  './gl-renderer.js',
+  './gl-math.js',
+  './gl-textures.js',
+  './gl-geometry.js',
+  './gl-world.js',
+  './gl-characters.js',
+  './gl-ui.js',
+  './zone-data.js',
   './manifest.webmanifest',
   './ocarina.wasm',
   './icons/apple-touch-icon-180.png',

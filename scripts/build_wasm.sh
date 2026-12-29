@@ -249,9 +249,7 @@ const pulseBtn = (btn) => {
     e.ocarina_step_frame(hO2, 0, 0, 0);
     e.ocarina_step_frame(hO2, btn, 0, 0);
 };
-// Enter Slot 0 Playing: Title -> FileSelect -> NameEntry -> Create -> Launch
-pulseBtn(BTN_START);
-pulseBtn(BTN_A);
+// Enter Slot 0 Playing in two taps: Title START -> File Select, then A starts a new quest ("LINK")
 pulseBtn(BTN_START);
 pulseBtn(BTN_A);
 let telO2 = readTelO2();

@@ -234,6 +234,16 @@ priv fn flow_find_first_empty_slot(save: SaveData) -> Option<u8> {
     .None
 }
 
+priv fn flow_new_quest_default(mut g: GameState, slot_idx: u8) {
+    if slot_idx < 3u8 {
+        g.save.slots[slot_idx.to_u64()].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+        g.save.bump_revision()
+        g.save.dirty = true
+        flow_spawn_from_slot(mut g, slot_idx)
+        audio_trigger_sfx(mut g.audio, 1046.5f32, 4800u32, 0.22f32)
+    }
+}
+
 pub fn flow_step_file_select(mut g: GameState) {
     if g.flow.fs_error_timer > 0u8 {
         g.flow.fs_error_timer -= 1u8
@@ -272,12 +282,7 @@ pub fn flow_step_file_select(mut g: GameState) {
                         flow_spawn_from_slot(mut g, s)
                         audio_trigger_sfx(mut g.audio, 1046.5f32, 4800u32, 0.22f32)
                     } else {
-                        g.flow.fs_sub = .NameEntry
-                        g.flow.name_target_slot = s
-                        g.flow.name_buf = [76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8]
-                        g.flow.name_len = 4u8
-                        g.flow.charset_cursor = 0u8
-                        audio_trigger_sfx(mut g.audio, 784.0f32, 2400u32, 0.16f32)
+                        flow_new_quest_default(mut g, s)
                     }
                 } else if g.flow.fs_cursor == 3u8 {
                     g.flow.fs_sub = .CopyPickSrc

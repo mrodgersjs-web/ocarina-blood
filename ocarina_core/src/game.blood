@@ -756,7 +756,7 @@ pub fn GameState.clear_save_dirty(mut g: GameState) {
 }
 
 // Canonical 20-Word Telemetry (PROJECT.md § Interface Contracts #4)
-pub fn GameState.read_telemetry(g: GameState, mut out_u32: [u32]) -> u32 {
+pub fn GameState.read_telemetry(mut g: GameState, mut out_u32: [u32]) -> u32 {
     if out_u32.len() < TELEMETRY_WORDS_U64 {
         return 0u32
     }
