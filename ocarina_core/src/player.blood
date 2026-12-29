@@ -1,0 +1,2080 @@
+namespace ocarina.core
+
+// Complete 3D Player Locomotion, Swimming/Diving/Iron & Hover Boots, Climbing, Grab/Push/Lift,
+// Elastic & Occlusion Follow Camera, C-Up First-Person, Z-Targeting, 14-Tier Context-A & Epona
+// Zero Unsafe, zero top-level mutable globals, zero per-frame heap allocations
+
+pub fn PlayerMotion.default() -> PlayerMotion {
+    PlayerMotion {
+        fall_start_y: 0.0f32,
+        water_surface_y: 0.0f32,
+        water_floor_y: 0.0f32,
+        ledge_top_y: 0.0f32,
+        action_dir_x: 0.0f32,
+        action_dir_z: -1.0f32,
+        last_ground_y: 0.0f32,
+        hazard_timer_frames: 0u32,
+        dive_breath_frames: 0u16,
+        action_timer: 0u16,
+        hover_frames: 0u16,
+        nayru_timer_frames: 0u16,
+        active_interact_idx: 0xFFFFu16,
+        loco: .Ground,
+        carry: .None,
+        hazard_kind: .None,
+        coyote_frames: 0u8,
+        roll_buffer_frames: 0u8,
+        recovery_frames: 0u8,
+        swim_stroke_timer: 0u8,
+        tree_shake_pulse: 0u8,
+        was_grounded: true,
+        sword_drawn: false,
+        jump_attack_hit_active: false,
+        carry_throw_flag: false,
+        block_push_dir: 0u8,
+        c_up_active: false,
+    }
+}
+
+pub fn EponaState.default() -> EponaState {
+    EponaState {
+        pos: Vec3.zero(),
+        vel: Vec3.zero(),
+        yaw: 0.0f32,
+        speed: 0.0f32,
+        stride_phase: 0.0f32,
+        boost_frames: 0u16,
+        regen_timer: 0u16,
+        summon_timer: 0u16,
+        zone_id: ZONE_HYRULE_FIELD,
+        carrots: EPONA_MAX_CARROTS,
+        jump_frames: 0u8,
+        bow_cooldown: 0u8,
+        present: false,
+        exhausted: false,
+        bow_aiming: false,
+        bow_shot_pulse: false,
+        jumped_ranch_fence: false,
+    }
+}
+
+// Pure Equipment & Capability Queries
+
+pub fn player_is_adult(g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].era == ERA_ADULT
+}
+
+pub fn player_active_boots(g: GameState) -> u8 {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.save.slots[sidx].era != ERA_ADULT {
+        return 1u8
+    }
+    let b = g.save.slots[sidx].equipped_gear[3u64]
+    if b >= 1u8 && b <= 3u8 { b } else { 1u8 }
+}
+
+pub fn player_active_tunic(g: GameState) -> u8 {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.save.slots[sidx].era != ERA_ADULT {
+        return 1u8
+    }
+    let t = g.save.slots[sidx].equipped_gear[2u64]
+    if t >= 1u8 && t <= 3u8 { t } else { 1u8 }
+}
+
+// Strength tiers: 0=None, 1=GoronBracelet, 2=SilverGauntlets (Adult only), 3=GoldenGauntlets (Adult only)
+pub fn player_effective_strength(era: u8, upgrades_packed: u16) -> u8 {
+    let raw = ((upgrades_packed >> 4u16) & 3u16).to_u8()
+    if era == ERA_CHILD && raw > 1u8 {
+        return 1u8
+    }
+    raw
+}
+
+// Scale Dive Specs: No Scale = (3m, 150f), Silver = (6m, 300f), Golden = (9m, 540f)
+pub fn player_scale_dive_spec(upgrades_packed: u16) -> (f32, u16) {
+    let tier = (upgrades_packed >> 6u16) & 3u16
+    if tier >= 2u16 {
+        (DIVE_DEPTH_GOLDEN, DIVE_FRAMES_GOLDEN)
+    } else if tier == 1u16 {
+        (DIVE_DEPTH_SILVER, DIVE_FRAMES_SILVER)
+    } else {
+        (DIVE_DEPTH_NONE, DIVE_FRAMES_NONE)
+    }
+}
+
+// Canonical 8s * Max Hearts countdown (480 frames per Heart @ 60 Hz)
+pub fn player_hazard_max_frames(max_hp_sixteenths: u16) -> u32 {
+    let hearts = (max_hp_sixteenths >> 4u16).to_u32()
+    let clamped = if hearts < 3u32 { 3u32 } else if hearts > 20u32 { 20u32 } else { hearts }
+    clamped * HAZARD_FRAMES_PER_HEART
+}
+
+pub fn player_is_invulnerable(g: GameState) -> bool {
+    g.player.on_epona || g.player.invuln_timer > 0u8 || g.motion.nayru_timer_frames > 0u16
+}
+
+// Canonical Damage Application (timer deaths bypass Nayru's Love & i-frames; regular damage respects Double Defense!)
+pub fn player_apply_damage(mut g: GameState, raw_sixteenths: u16, is_timer_death: bool) -> u16 {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return 0u16
+    }
+    if is_timer_death {
+        g.motion.nayru_timer_frames = 0u16
+        g.player.invuln_timer = 0u8
+        let prev = g.save.slots[sidx].hp_sixteenths
+        g.save.slots[sidx].hp_sixteenths = 0u16
+        g.player.haptic_pulse = true
+        return prev
+    }
+    if player_is_invulnerable(g) {
+        return 0u16
+    }
+    let dmg = if (g.save.slots[sidx].slot_flags & SLOT_FLAG_DOUBLE_DEFENSE) != 0u32 {
+        let half = raw_sixteenths >> 1u16
+        if half == 0u16 && raw_sixteenths > 0u16 { 1u16 } else { half }
+    } else {
+        raw_sixteenths
+    }
+    if g.save.slots[sidx].hp_sixteenths > dmg {
+        g.save.slots[sidx].hp_sixteenths -= dmg
+    } else {
+        g.save.slots[sidx].hp_sixteenths = 0u16
+    }
+    g.player.invuln_timer = 30u8
+    g.player.haptic_pulse = true
+    if g.motion.loco is .ClimbSurface {
+        g.motion.loco = .Airborne
+        g.motion.fall_start_y = g.player.pos.y
+        g.player.grounded = false
+    }
+    dmg
+}
+
+// World-Bounds Horizontal Clamp & Non-Finite Sanitization Helpers
+
+priv fn player_clamp_xz(g: GameState, p: Vec3, r: f32) -> Vec3 {
+    let min_x = g.world.min_x + r
+    let max_x = g.world.max_x - r
+    let min_z = g.world.min_z + r
+    let max_z = g.world.max_z - r
+    let x = if min_x <= max_x { std.f32.clamp(p.x, min_x, max_x) } else { (g.world.min_x + g.world.max_x) * 0.5f32 }
+    let z = if min_z <= max_z { std.f32.clamp(p.z, min_z, max_z) } else { (g.world.min_z + g.world.max_z) * 0.5f32 }
+    Vec3.new(x, p.y, z)
+}
+
+priv fn player_sanitize_non_finite(mut g: GameState) {
+    if !g.player.pos.is_finite() {
+        let (pos, yaw) = world_lookup_entrance(g.zone_id, 0u8)
+        g.player.pos = pos
+        if !std.f32.is_finite(g.player.yaw) {
+            g.player.yaw = yaw
+        }
+        g.player.vel = Vec3.zero()
+    }
+    if !g.player.vel.is_finite() {
+        g.player.vel = Vec3.zero()
+    }
+    if !std.f32.is_finite(g.player.yaw) {
+        g.player.yaw = 0.0f32
+    }
+    if !std.f32.is_finite(g.player.stride_phase) {
+        g.player.stride_phase = 0.0f32
+    }
+
+    if !std.f32.is_finite(g.cam.yaw) {
+        g.cam.yaw = g.player.yaw
+    }
+    if !std.f32.is_finite(g.cam.pitch) {
+        g.cam.pitch = 0.14f32
+    }
+    if !std.f32.is_finite(g.cam.dist) {
+        g.cam.dist = if g.player.on_epona { 6.8f32 } else { 5.8f32 }
+    }
+    if !std.f32.is_finite(g.cam.letterbox_px) {
+        g.cam.letterbox_px = 0.0f32
+    }
+    if !std.f32.is_finite(g.cam.fp_yaw) {
+        g.cam.fp_yaw = g.player.yaw
+    }
+    if !std.f32.is_finite(g.cam.fp_pitch) {
+        g.cam.fp_pitch = 0.0f32
+    }
+    if !std.f32.is_finite(g.cam.eye_y_smooth) {
+        g.cam.eye_y_smooth = g.player.pos.y + 1.15f32
+    }
+    if !g.cam.target.is_finite() {
+        g.cam.target = Vec3.new(g.player.pos.x, g.cam.eye_y_smooth, g.player.pos.z)
+    }
+    if !g.cam.pos.is_finite() {
+        g.cam.pos = Vec3.new(g.player.pos.x, g.player.pos.y + 2.6f32, g.player.pos.z + g.cam.dist)
+    }
+
+    if !g.epona.pos.is_finite() {
+        g.epona.pos = Vec3.new(g.player.pos.x, g.player.pos.y, g.player.pos.z)
+    }
+    if !g.epona.vel.is_finite() {
+        g.epona.vel = Vec3.zero()
+    }
+    if !std.f32.is_finite(g.epona.yaw) {
+        g.epona.yaw = g.player.yaw
+    }
+    if !std.f32.is_finite(g.epona.speed) {
+        g.epona.speed = 0.0f32
+    }
+    if !std.f32.is_finite(g.epona.stride_phase) {
+        g.epona.stride_phase = 0.0f32
+    }
+
+    if !std.f32.is_finite(g.motion.fall_start_y) {
+        g.motion.fall_start_y = g.player.pos.y
+    }
+    if !std.f32.is_finite(g.motion.last_ground_y) {
+        g.motion.last_ground_y = g.player.pos.y
+    }
+    if !std.f32.is_finite(g.motion.water_surface_y) {
+        g.motion.water_surface_y = 0.0f32
+    }
+    if !std.f32.is_finite(g.motion.water_floor_y) {
+        g.motion.water_floor_y = 0.0f32
+    }
+    if !std.f32.is_finite(g.motion.ledge_top_y) {
+        g.motion.ledge_top_y = g.player.pos.y
+    }
+    if !std.f32.is_finite(g.motion.action_dir_x) || !std.f32.is_finite(g.motion.action_dir_z) {
+        g.motion.action_dir_x = 0.0f32
+        g.motion.action_dir_z = -1.0f32
+    }
+}
+
+// Epona Pure & Runtime Helpers
+
+pub fn epona_can_summon(era: u8, zone_id: u16, epona_unlocked: u8) -> bool {
+    if era != ERA_ADULT {
+        return false
+    }
+    if zone_id == ZONE_LON_LON_RANCH {
+        return true
+    }
+    if epona_unlocked == 0u8 {
+        return false
+    }
+    zone_id == ZONE_HYRULE_FIELD
+        || zone_id == ZONE_LAKE_HYLIA
+        || zone_id == ZONE_GERUDO_VALLEY
+        || zone_id == ZONE_GERUDOS_FORTRESS
+}
+
+pub fn epona_try_summon(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return false
+    }
+    let era = g.save.slots[sidx].era
+    if !epona_can_summon(era, g.zone_id, g.save.slots[sidx].epona_unlocked) {
+        return false
+    }
+    player_sanitize_non_finite(mut g)
+    let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+    let start_pos = player_clamp_xz(g, g.player.pos, 0.8f32)
+    let raw_pos = player_clamp_xz(
+        g,
+        Vec3.new(start_pos.x + cy * 3.2f32, start_pos.y, start_pos.z + sy * 3.2f32),
+        0.8f32
+    )
+    // Raycast against horizontally inflated solid colliders so Epona cannot spawn across a thin wall
+    let ray_origin = Vec3.new(start_pos.x, start_pos.y + 0.9f32, start_pos.z)
+    let ray_delta = Vec3.new(raw_pos.x - start_pos.x, 0.0f32, raw_pos.z - start_pos.z)
+    let best_t: f32 = 1.0f32
+    let ci: u64 = 0u64
+    let cn = g.colliders.len()
+    while ci < cn {
+        let b = g.colliders[ci]
+        if b.min.is_finite() && b.max.is_finite()
+            && start_pos.y + 1.8f32 > b.min.y && start_pos.y + 0.25f32 < b.max.y {
+            let inflated = Aabb {
+                min: Vec3.new(b.min.x - 0.72f32, -1.0e6f32, b.min.z - 0.72f32),
+                max: Vec3.new(b.max.x + 0.72f32, 1.0e6f32, b.max.z + 0.72f32),
+            }
+            match ray_aabb_segment_t(ray_origin, ray_delta, inflated) {
+                .Some(t_hit) => {
+                    if t_hit < best_t {
+                        best_t = t_hit
+                    }
+                }
+                .None => {}
+            }
+        }
+        ci += 1u64
+    }
+    let ray_target = player_clamp_xz(
+        g,
+        Vec3.new(start_pos.x + ray_delta.x * best_t, start_pos.y, start_pos.z + ray_delta.z * best_t),
+        0.8f32
+    )
+    let (slide_pos, _) = resolve_wall_slide_bounded(start_pos, ray_target, 0.72f32, 1.8f32, g.colliders.view_of(), -1i32)
+    let safe_pos = player_clamp_xz(g, slide_pos, 0.8f32)
+    let (gy, _, _, found) = query_slab_ground(safe_pos.x, safe_pos.z, start_pos.y, g.slabs.view_of())
+    let final_pos = if found {
+        Vec3.new(safe_pos.x, gy, safe_pos.z)
+    } else {
+        let (pgy, _, _, pfound) = query_slab_ground(start_pos.x, start_pos.z, start_pos.y, g.slabs.view_of())
+        Vec3.new(start_pos.x, if pfound { pgy } else { start_pos.y }, start_pos.z)
+    }
+    g.epona.present = true
+    g.epona.zone_id = g.zone_id
+    g.epona.pos = final_pos
+    g.epona.vel = Vec3.zero()
+    g.epona.yaw = g.player.yaw
+    g.epona.speed = 0.0f32
+    g.epona.carrots = EPONA_MAX_CARROTS
+    g.epona.exhausted = false
+    g.epona.regen_timer = 0u16
+    g.epona.boost_frames = 0u16
+    g.epona.jump_frames = 0u8
+    g.epona.summon_timer = 45u16
+    g.epona.jumped_ranch_fence = false
+    audio_trigger_sfx(mut g.audio, 523.25f32, 4800u32, 0.22f32)
+    true
+}
+
+pub fn epona_spend_carrot(mut ep: EponaState) -> bool {
+    if ep.exhausted || ep.carrots == 0u8 {
+        return false
+    }
+    ep.carrots -= 1u8
+    ep.boost_frames = EPONA_BOOST_FRAMES
+    ep.speed = EPONA_GALLOP_SPEED
+    if ep.carrots == 0u8 {
+        // Authentic N64 all-6-carrots fatigue penalty (~4.5 s = 270 frames)!
+        ep.exhausted = true
+        ep.regen_timer = EPONA_REGEN_FATIGUE_FRAMES
+    } else {
+        ep.regen_timer = EPONA_REGEN_NORMAL_FRAMES
+    }
+    true
+}
+
+pub fn epona_step_carrots(mut ep: EponaState) {
+    if ep.boost_frames > 0u16 {
+        ep.boost_frames -= 1u16
+    }
+    if ep.carrots < EPONA_MAX_CARROTS {
+        if ep.regen_timer > 0u16 {
+            ep.regen_timer -= 1u16
+        }
+        if ep.regen_timer == 0u16 {
+            if ep.exhausted {
+                // Canonical N64: fatigue cooldown restores all 6 carrots at once!
+                ep.carrots = EPONA_MAX_CARROTS
+                ep.exhausted = false
+            } else {
+                ep.carrots += 1u8
+                if ep.carrots < EPONA_MAX_CARROTS {
+                    ep.regen_timer = EPONA_REGEN_STEP_FRAMES
+                }
+            }
+        }
+    }
+}
+
+pub fn epona_mount(mut g: GameState) -> bool {
+    if g.player.on_epona || !g.epona.present || !player_is_adult(g) {
+        return false
+    }
+    g.player.on_epona = true
+    g.motion.loco = .MountedEpona
+    g.motion.carry = .None
+    g.player.shield_up = false
+    g.player.sword_timer = 0u8
+    g.player.roll_timer = 0u8
+    g.cam.cam_mode = .EponaFollow
+    g.epona.carrots = EPONA_MAX_CARROTS
+    g.epona.exhausted = false
+    g.epona.regen_timer = 0u16
+    g.epona.boost_frames = 0u16
+    g.player.pos = Vec3.new(g.epona.pos.x, g.epona.pos.y + 1.25f32, g.epona.pos.z)
+    g.player.yaw = g.epona.yaw
+    audio_trigger_sfx(mut g.audio, 440.0f32, 2400u32, 0.18f32)
+    true
+}
+
+pub fn epona_dismount(mut g: GameState) -> bool {
+    if !g.player.on_epona || g.epona.jump_frames > 0u8 || g.epona.speed > EPONA_DISMOUNT_MAX_SPEED {
+        return false
+    }
+    player_sanitize_non_finite(mut g)
+    let (sy, cy) = std.f32.sin_cos(g.epona.yaw)
+    let raw_off = player_clamp_xz(
+        g,
+        Vec3.new(g.epona.pos.x - cy * 1.15f32, g.epona.pos.y, g.epona.pos.z - sy * 1.15f32),
+        0.5f32
+    )
+    let (safe, _) = resolve_wall_slide_bounded(g.epona.pos, raw_off, LINK_RADIUS, LINK_ADULT_HEIGHT, g.colliders.view_of(), -1i32)
+    g.player.pos = player_clamp_xz(g, safe, 0.5f32)
+    g.player.vel = Vec3.zero()
+    g.player.on_epona = false
+    g.motion.loco = .Ground
+    g.cam.cam_mode = .Follow
+    g.epona.carrots = EPONA_MAX_CARROTS
+    g.epona.exhausted = false
+    g.epona.regen_timer = 0u16
+    g.epona.boost_frames = 0u16
+    g.epona.bow_aiming = false
+    g.epona.bow_shot_pulse = false
+    audio_trigger_sfx(mut g.audio, 330.0f32, 2200u32, 0.16f32)
+    true
+}
+
+// Internal Target & Proximity Helpers
+
+priv fn player_find_best_target(g: GameState) -> Option<u8> {
+    let best_idx: u8 = 0xFFu8
+    let best_d2: f32 = Z_TARGET_ACQUIRE_RANGE_SQ
+    let i: u64 = 0u64
+    let n = g.targets.len()
+    while i < n {
+        let t = g.targets[i]
+        if t.active {
+            let dx = t.pos.x - g.player.pos.x
+            let dz = t.pos.z - g.player.pos.z
+            let d2 = dx * dx + dz * dz
+            if d2 < best_d2 {
+                best_d2 = d2
+                best_idx = i.to_u8()
+            }
+        }
+        i += 1u64
+    }
+    if best_idx != 0xFFu8 {
+        .Some(best_idx)
+    } else {
+        .None
+    }
+}
+
+priv fn player_find_nearby_obj(g: GameState, want_action: ContextAction, max_dist: f32) -> i32 {
+    let best_idx: i32 = -1i32
+    let best_d2 = max_dist * max_dist
+    let i: u64 = 0u64
+    let n = g.world_objs.len()
+    while i < n {
+        let o = g.world_objs[i]
+        if o.active && o.action == want_action {
+            let dx = o.pos.x - g.player.pos.x
+            let dy = o.pos.y - g.player.pos.y
+            let dz = o.pos.z - g.player.pos.z
+            let d2 = dx * dx + dy * dy + dz * dz
+            let lim = std.f32.max(best_d2, o.radius * o.radius)
+            if d2 <= lim && d2 < best_d2 + 1.0f32 {
+                best_d2 = d2
+                best_idx = i.to_i32()
+            }
+        }
+        i += 1u64
+    }
+    best_idx
+}
+
+priv fn player_find_nearby_block(g: GameState) -> i32 {
+    let i: u64 = 0u64
+    let n = g.push_blocks.len()
+    while i < n {
+        let b = g.push_blocks[i]
+        if b.active {
+            let dx = b.pos.x - g.player.pos.x
+            let dz = b.pos.z - g.player.pos.z
+            let reach = std.f32.max(b.half_ext.x, b.half_ext.z) + 1.05f32
+            if dx * dx + dz * dz <= reach * reach && std.f32.abs(b.pos.y - g.player.pos.y) < 1.2f32 {
+                return i.to_i32()
+            }
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+priv fn player_find_nearby_lift(g: GameState) -> i32 {
+    let i: u64 = 0u64
+    let n = g.lift_props.len()
+    while i < n {
+        let lf = g.lift_props[i]
+        if lf.state == 0u8 {
+            let dx = lf.pos.x - g.player.pos.x
+            let dz = lf.pos.z - g.player.pos.z
+            if dx * dx + dz * dz <= 1.44f32 && std.f32.abs(lf.pos.y - g.player.pos.y) < 1.0f32 {
+                return i.to_i32()
+            }
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+priv fn player_find_nearby_climb(g: GameState, include_ledge: bool) -> i32 {
+    let i: u64 = 0u64
+    let n = g.climbs.len()
+    while i < n {
+        let cl = g.climbs[i]
+        if cl.active && (include_ledge || cl.kind != CLIMB_LEDGE) {
+            let cx = std.f32.clamp(g.player.pos.x, cl.min_x, cl.max_x)
+            let cz = std.f32.clamp(g.player.pos.z, cl.min_z, cl.max_z)
+            let dx = g.player.pos.x - cx
+            let dz = g.player.pos.z - cz
+            if dx * dx + dz * dz <= 0.85f32 * 0.85f32
+                && g.player.pos.y >= cl.min_y - 0.5f32
+                && g.player.pos.y <= cl.max_y + 0.35f32 {
+                return i.to_i32()
+            }
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+priv fn player_find_water(px: f32, py: f32, pz: f32, waters: [RuntimeWater]) -> i32 {
+    let i: u64 = 0u64
+    let n = waters.len()
+    while i < n {
+        let w = waters[i]
+        if w.active && px >= w.min_x && px <= w.max_x && pz >= w.min_z && pz <= w.max_z
+            && py <= w.surface_y + 0.15f32 && py >= w.floor_y - 2.0f32 {
+            return i.to_i32()
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+priv fn player_exit_water_to_shore(mut g: GameState) {
+    let surf_y = g.motion.water_surface_y
+    let probe_y = std.f32.max(g.player.pos.y, surf_y) + 0.85f32
+    let (gy, _, _, found) = query_slab_ground(g.player.pos.x, g.player.pos.z, probe_y, g.slabs.view_of())
+    if found && (gy - surf_y) <= 1.25f32 {
+        g.player.pos.y = gy
+        g.motion.last_ground_y = gy
+        g.motion.fall_start_y = gy
+        g.player.vel.y = 0.0f32
+        g.player.grounded = true
+        g.motion.loco = .Ground
+    } else {
+        g.player.pos.y = std.f32.max(g.player.pos.y, surf_y)
+        g.player.vel.y = 0.0f32
+        g.motion.fall_start_y = g.player.pos.y
+        g.player.grounded = false
+        g.motion.loco = .Airborne
+    }
+}
+
+// 14-Tier Priority Context-A Evaluator (canonical ContextAction 0..=12 reflected in telemetry[19] b8..11!)
+pub fn player_eval_context_a(g: GameState) -> (ContextAction, i32) {
+    // Tier 2: Mounted on Epona -> .Mount (11; gallop carrot whip or stationary dismount)
+    if g.player.on_epona {
+        return (.Mount, -1i32)
+    }
+    // Tier 3: Carrying LiftProp -> .Throw (moving) or .Drop (stationary)
+    if !(g.motion.carry is .None) {
+        if g.input.move_mag > 0.15f32 {
+            return (.Throw, -1i32)
+        }
+        return (.Drop, -1i32)
+    }
+    // Tier 4: Facing active .Open chest / door / cell within 1.6 m
+    let open_idx = player_find_nearby_obj(g, .Open, 1.6f32)
+    if open_idx >= 0i32 {
+        return (.Open, open_idx)
+    }
+    // Tier 5: Z-locked on .Blue target OR facing .Speak NPC within 2.0 m
+    if g.cam.z_locked && (g.cam.z_navi is .Blue) {
+        let obj_i: u64 = 0u64
+        while obj_i < g.world_objs.len() {
+            if g.world_objs[obj_i].active && g.world_objs[obj_i].target_idx == g.cam.z_target_idx {
+                return (.Speak, obj_i.to_i32())
+            }
+            obj_i += 1u64
+        }
+        return (.Speak, -1i32)
+    }
+    let spk_idx = player_find_nearby_obj(g, .Speak, 2.0f32)
+    if spk_idx >= 0i32 {
+        return (.Speak, spk_idx)
+    }
+    // Tier 6: Z-locked on .Green target OR facing .Check sign/stone/altar within 2.0 m
+    if g.cam.z_locked && (g.cam.z_navi is .Green) {
+        let obj_i: u64 = 0u64
+        while obj_i < g.world_objs.len() {
+            if g.world_objs[obj_i].active && g.world_objs[obj_i].target_idx == g.cam.z_target_idx {
+                return (.Check, obj_i.to_i32())
+            }
+            obj_i += 1u64
+        }
+        return (.Check, -1i32)
+    }
+    let chk_idx = player_find_nearby_obj(g, .Check, 2.0f32)
+    if chk_idx >= 0i32 {
+        return (.Check, chk_idx)
+    }
+    // Tier 7: Adult Link adjacent to Epona -> .Mount (11)
+    if player_is_adult(g) && g.epona.present {
+        let dx = g.epona.pos.x - g.player.pos.x
+        let dz = g.epona.pos.z - g.player.pos.z
+        if dx * dx + dz * dz <= EPONA_MOUNT_DIST_SQ {
+            return (.Mount, -1i32)
+        }
+    }
+    // Tier 8: BlockGrab OR facing PushBlock / resting LiftProp -> .Grab (7)
+    if g.motion.loco is .BlockGrab {
+        return (.Grab, g.motion.active_interact_idx.to_i32())
+    }
+    let blk_idx = player_find_nearby_block(g)
+    if blk_idx >= 0i32 {
+        return (.Grab, blk_idx)
+    }
+    let lift_idx = player_find_nearby_lift(g)
+    if lift_idx >= 0i32 {
+        return (.Grab, 1000i32 + lift_idx)
+    }
+    // Tier 9: LedgeHang / ClimbSurface / adjacent climbable -> .Climb (6)
+    if (g.motion.loco is .LedgeHang) || (g.motion.loco is .ClimbSurface) {
+        return (.Climb, g.motion.active_interact_idx.to_i32())
+    }
+    let cl_idx = player_find_nearby_climb(g, false)
+    if cl_idx >= 0i32 && (g.motion.loco is .Ground) {
+        return (.Climb, cl_idx)
+    }
+    // Tier 10: SurfaceSwim / UnderwaterDive -> .SwimDive (10)
+    if (g.motion.loco is .SurfaceSwim) || (g.motion.loco is .UnderwaterDive) {
+        return (.SwimDive, -1i32)
+    }
+    let iron = player_active_boots(g) == 2u8
+    let z_active = g.cam.z_locked || (g.cam.z_navi is .FreeSnap)
+    // Tier 11: Z-Target Jump Attack (Z+A w/ sword or Yellow target, not lateral/backward evade stick)
+    if z_active && g.player.grounded && ((g.cam.z_navi is .Yellow) || g.motion.sword_drawn)
+        && std.f32.abs(g.input.move_x) < 0.45f32 && g.input.move_y > -0.45f32 {
+        return (.Attack, -1i32)
+    }
+    // Tier 12: Z-Target Acrobatic Evade (Side-Hop Z+L/R+A or Backflip Z+Down+A)
+    if z_active && g.player.grounded && !iron
+        && (std.f32.abs(g.input.move_x) >= 0.45f32 || g.input.move_y <= -0.45f32) {
+        return (.Roll, -1i32)
+    }
+    // Tier 13: Untargeted Running Forward Roll
+    if !z_active && g.player.grounded && g.input.is_running() && !iron {
+        return (.Roll, -1i32)
+    }
+    // Tier 14: Stationary w/ Sword Drawn -> .PutAway (12)
+    if !z_active && g.player.grounded && g.input.move_mag <= 0.05f32 && g.motion.sword_drawn {
+        return (.PutAway, -1i32)
+    }
+    (.None, -1i32)
+}
+
+// Step 1: C-Up First-Person Toggle & Z-Targeting (Switch / Hold, Canonical 0..4 Navi)
+priv fn player_step_targeting_and_c_up(mut g: GameState) -> bool {
+    // C-Up First-Person Look Toggle
+    if g.cam.cam_mode is .FirstPerson {
+        if g.input.is_pressed(BTN_C_UP) || g.input.is_pressed(BTN_B) {
+            g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+            g.motion.c_up_active = false
+            g.player.context_action = .None
+            audio_trigger_sfx(mut g.audio, 520.0f32, 1600u32, 0.14f32)
+            return true
+        }
+        let sx = if g.save.options.invert_cam_x { -g.input.move_x } else { g.input.move_x }
+        let sy = if g.save.options.invert_aim_y { -g.input.move_y } else { g.input.move_y }
+        g.cam.fp_yaw = math_wrap_angle(g.cam.fp_yaw + sx * 2.1f32 * DT_SEC)
+        g.cam.fp_pitch = std.f32.clamp(g.cam.fp_pitch + sy * 1.8f32 * DT_SEC, CAM_FP_PITCH_MIN, CAM_FP_PITCH_MAX)
+        g.player.vel = Vec3.zero()
+        g.player.context_action = .None
+        return true
+    }
+
+    if g.input.is_pressed(BTN_C_UP)
+        && ((g.motion.loco is .Ground) || (g.motion.loco is .MountedEpona) || (g.motion.loco is .SurfaceSwim)) {
+        g.cam.cam_mode = .FirstPerson
+        g.cam.fp_yaw = g.player.yaw
+        g.cam.fp_pitch = 0.0f32
+        g.cam.z_locked = false
+        g.cam.z_navi = .Off
+        g.cam.z_snap_frames = 0u8
+        g.motion.c_up_active = true
+        g.player.vel = Vec3.zero()
+        audio_trigger_sfx(mut g.audio, 740.0f32, 1800u32, 0.14f32)
+        return true
+    }
+
+    // Break Z-lock if locked target deactivated or moved beyond 20.0 m (d^2 > 400.0)
+    if g.cam.z_locked {
+        let tidx = g.cam.z_target_idx.to_u64()
+        let valid = tidx < g.targets.len() && g.targets[tidx].active
+        let in_range = if valid {
+            let dx = g.targets[tidx].pos.x - g.player.pos.x
+            let dz = g.targets[tidx].pos.z - g.player.pos.z
+            dx * dx + dz * dz <= Z_TARGET_BREAK_RANGE_SQ
+        } else {
+            false
+        }
+        if !valid || !in_range {
+            g.cam.z_locked = false
+            g.cam.z_navi = .Off
+            g.cam.z_snap_frames = 0u8
+            g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+        }
+    }
+
+    // Z-Targeting: Switch vs Hold (exact O1 FreeSnap 18f & zero zombie FreeSnap semantics!)
+    let want_lock_toggle = g.save.options.z_target_mode == ZTARGET_SWITCH && g.input.is_pressed(BTN_Z)
+    let hold_mode = g.save.options.z_target_mode == ZTARGET_HOLD
+    if want_lock_toggle {
+        if g.cam.z_locked {
+            g.cam.z_locked = false
+            g.cam.z_navi = .Off
+            g.cam.z_snap_frames = 0u8
+            g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+        } else {
+            match player_find_best_target(g) {
+                .Some(idx) => {
+                    g.cam.z_locked = true
+                    g.cam.z_target_idx = idx
+                    g.cam.z_navi = g.targets[idx.to_u64()].navi
+                    g.cam.z_snap_frames = 0u8
+                    g.cam.cam_mode = .ZTarget
+                    let chime = match g.cam.z_navi {
+                        .Blue => 1046.5f32
+                        .Yellow => 783.99f32
+                        .Green => 1318.51f32
+                        _ => 880.0f32
+                    }
+                    audio_trigger_sfx(mut g.audio, chime, 2600u32, 0.18f32)
+                }
+                .None => {
+                    g.cam.z_navi = .FreeSnap
+                    g.cam.z_snap_frames = Z_SNAP_DURATION_FRAMES
+                    g.cam.yaw = g.player.yaw
+                    g.cam.cam_mode = .FreeSnap
+                    audio_trigger_sfx(mut g.audio, 660.0f32, 1600u32, 0.14f32)
+                }
+            }
+        }
+    } else if hold_mode {
+        if g.input.is_held(BTN_Z) {
+            if !g.cam.z_locked {
+                match player_find_best_target(g) {
+                    .Some(idx) => {
+                        g.cam.z_locked = true
+                        g.cam.z_target_idx = idx
+                        g.cam.z_navi = g.targets[idx.to_u64()].navi
+                        g.cam.z_snap_frames = 0u8
+                        g.cam.cam_mode = .ZTarget
+                    }
+                    .None => {
+                        g.cam.z_navi = .FreeSnap
+                        g.cam.z_snap_frames = 0u8
+                        g.cam.yaw = g.player.yaw
+                        g.cam.cam_mode = .FreeSnap
+                    }
+                }
+            }
+            g.cam.z_hold_was_down = true
+        } else {
+            g.cam.z_locked = false
+            g.cam.z_navi = .Off
+            g.cam.z_snap_frames = 0u8
+            g.cam.z_hold_was_down = false
+            g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+        }
+    } else if !g.cam.z_locked {
+        if g.cam.z_snap_frames > 0u8 {
+            g.cam.z_snap_frames -= 1u8
+            g.cam.z_navi = .FreeSnap
+            if g.cam.z_snap_frames == 0u8 {
+                g.cam.z_navi = .Off
+                g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+            }
+        }
+    }
+
+    let lb_target = if !(g.cam.z_navi is .Off) { 22.0f32 } else { 0.0f32 }
+    g.cam.letterbox_px += (lb_target - g.cam.letterbox_px) * 0.25f32
+    false
+}
+
+// Mounted Epona Physics, Carrots, Auto-Leap Fence/Gerudo Chasm & Mounted Fairy Bow Hook
+priv fn epona_step_mounted(mut g: GameState) {
+    g.epona.bow_shot_pulse = false
+    if g.epona.bow_cooldown > 0u8 {
+        g.epona.bow_cooldown -= 1u8
+    }
+    epona_step_carrots(mut g.epona)
+
+    // Mounted Fairy Bow Hook (C-Left / C-Right when Adult owns Fairy Bow)
+    let sidx = g.active_slot.to_u64()
+    let has_bow = sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].inventory_slots[3u64] == ITEM_FAIRY_BOW
+    if has_bow && (g.input.is_held(BTN_C_LEFT) || g.input.is_held(BTN_C_RIGHT)) {
+        g.epona.bow_aiming = true
+    } else if g.epona.bow_aiming {
+        g.epona.bow_aiming = false
+        if g.epona.bow_cooldown == 0u8 && sidx < SRAM_SLOT_COUNT {
+            if g.save.slots[sidx].ammo[3u64] > 0u8 {
+                g.save.slots[sidx].ammo[3u64] -= 1u8
+            }
+            g.epona.bow_shot_pulse = true
+            g.epona.bow_cooldown = 18u8
+            g.player.haptic_pulse = true
+            audio_trigger_sfx(mut g.audio, 880.0f32, 2200u32, 0.18f32)
+        }
+    }
+
+    // Steering & Trot/Canter/Gallop Acceleration (preserve pre-decay speed & mid-air jump momentum!)
+    let pre_decay_speed = g.epona.speed
+    let turn_rate = if g.epona.speed > EPONA_CANTER_SPEED { 1.5f32 } else { 2.2f32 }
+    g.epona.yaw = math_wrap_angle(g.epona.yaw + g.input.move_x * turn_rate * DT_SEC)
+
+    if g.epona.jump_frames == 0u8 {
+        if g.epona.boost_frames > 0u16 {
+            g.epona.speed = EPONA_GALLOP_SPEED
+        } else if g.input.move_y > 0.12f32 {
+            let target_spd = if g.input.move_y < STICK_RUN_THRESHOLD { EPONA_TROT_SPEED } else { EPONA_CANTER_SPEED }
+            g.epona.speed += (target_spd - g.epona.speed) * 0.12f32
+        } else if g.input.move_y < -0.35f32 {
+            g.epona.speed = std.f32.max(0.0f32, g.epona.speed - 14.0f32 * DT_SEC)
+        } else {
+            g.epona.speed *= 0.92f32
+            if g.epona.speed < 0.08f32 {
+                g.epona.speed = 0.0f32
+            }
+        }
+    } else if g.epona.boost_frames > 0u16 {
+        g.epona.speed = std.f32.max(g.epona.speed, EPONA_GALLOP_SPEED)
+    }
+
+    // Context-A on Epona: Whip Carrot (if moving > 0.8 m/s) or Dismount (if stopped <= 0.8 m/s)
+    if g.input.is_pressed(BTN_A) {
+        if g.epona.speed <= EPONA_DISMOUNT_MAX_SPEED && g.epona.jump_frames == 0u8 {
+            let _ = epona_dismount(mut g)
+            return
+        } else if epona_spend_carrot(mut g.epona) {
+            g.player.haptic_pulse = true
+            audio_trigger_sfx(mut g.audio, 698.46f32, 2800u32, 0.20f32)
+        }
+    }
+
+    let (sy, cy) = std.f32.sin_cos(g.epona.yaw)
+    let fwd_x = sy
+    let fwd_z = -cy
+
+    // Check Auto-Leap over Fences & Gerudo Valley Chasm (>= 11.0 m/s, pre-decay checked, <= 1.4 m trigger!)
+    let jump_check_speed = std.f32.max(pre_decay_speed, g.epona.speed)
+    let active_skip_col: i32 = -1i32
+    let bi: u64 = 0u64
+    let bn = g.jump_barriers.len()
+    while bi < bn {
+        let jb = g.jump_barriers[bi]
+        if jb.active {
+            let cx = std.f32.clamp(g.epona.pos.x, jb.min_x, jb.max_x)
+            let cz = std.f32.clamp(g.epona.pos.z, jb.min_z, jb.max_z)
+            let dx = cx - g.epona.pos.x
+            let dz = cz - g.epona.pos.z
+            let d = std.f32.hypot(dx, dz)
+            let trigger_dist = if jb.kind == BARRIER_GERUDO_CHASM { 2.3f32 } else { 1.4f32 }
+            if g.epona.jump_frames > 0u8 {
+                if d < 5.5f32 {
+                    active_skip_col = jb.collider_idx.to_i32()
+                }
+            } else if d <= trigger_dist && jump_check_speed >= EPONA_JUMP_MIN_SPEED {
+                let approach = dx * fwd_x + dz * fwd_z
+                if approach >= -0.4f32 {
+                    g.epona.speed = jump_check_speed
+                    if jb.kind == BARRIER_GERUDO_CHASM {
+                        g.epona.jump_frames = EPONA_CHASM_JUMP_FRAMES
+                        g.epona.vel.y = EPONA_CHASM_JUMP_VY
+                    } else {
+                        g.epona.jump_frames = EPONA_JUMP_FRAMES
+                        g.epona.vel.y = EPONA_JUMP_VY
+                    }
+                    active_skip_col = jb.collider_idx.to_i32()
+                    g.player.haptic_pulse = true
+                    audio_trigger_sfx(mut g.audio, 587.33f32, 3200u32, 0.22f32)
+                    if jb.kind == BARRIER_RANCH_OUTER && sidx < SRAM_SLOT_COUNT {
+                        g.epona.jumped_ranch_fence = true
+                        g.save.slots[sidx].epona_unlocked = 1u8
+                        g.save.slots[sidx].story_flags[7u64] |= ST7_LONLON_FREED
+                        g.save.bump_revision()
+                        g.save.dirty = true
+                    }
+                }
+            }
+        }
+        bi += 1u64
+    }
+
+    let was_airborne = g.epona.jump_frames > 0u8
+    let next_x = g.epona.pos.x + fwd_x * g.epona.speed * DT_SEC
+    let next_z = g.epona.pos.z + fwd_z * g.epona.speed * DT_SEC
+    let next_y = if was_airborne {
+        g.epona.jump_frames -= 1u8
+        g.epona.vel.y -= GRAVITY_MPS2 * DT_SEC
+        g.epona.pos.y + g.epona.vel.y * DT_SEC
+    } else {
+        g.epona.pos.y
+    }
+
+    let target = player_clamp_xz(g, Vec3.new(next_x, next_y, next_z), 0.8f32)
+    let (res_w, hit_w) = resolve_wall_slide_bounded(g.epona.pos, target, 0.72f32, 1.8f32, g.colliders.view_of(), active_skip_col)
+    let res = player_clamp_xz(g, res_w, 0.8f32)
+    if hit_w && !was_airborne {
+        g.epona.speed *= 0.45f32
+    }
+
+    let (gy, _, _, found) = query_slab_ground(res.x, res.z, res.y, g.slabs.view_of())
+    if was_airborne {
+        if found && res.y <= gy {
+            g.epona.pos = Vec3.new(res.x, gy, res.z)
+            g.epona.vel.y = 0.0f32
+            g.epona.jump_frames = 0u8
+            g.motion.last_ground_y = gy
+            if g.epona.jumped_ranch_fence && g.zone_id == ZONE_LON_LON_RANCH {
+                g.epona.jumped_ranch_fence = false
+                let _ = world_transition_zone(mut g, ZONE_HYRULE_FIELD, 2u8)
+                return
+            }
+        } else {
+            g.epona.pos = res
+            if res.y <= -8.0f32 {
+                // Fell into empty chasm: safely respawn on zone entrance bank without fabricating air-floor
+                let (rpos, ryaw) = world_lookup_entrance(g.zone_id, 0u8)
+                g.epona.pos = rpos
+                g.epona.yaw = ryaw
+                g.epona.speed = 0.0f32
+                g.epona.vel = Vec3.zero()
+                g.epona.jump_frames = 0u8
+                g.epona.jumped_ranch_fence = false
+                g.motion.last_ground_y = rpos.y
+            } else if g.epona.jump_frames == 0u8 {
+                // Stay airborne under gravity until landing on a real ground slab
+                g.epona.jump_frames = 1u8
+            }
+        }
+    } else if found {
+        g.epona.pos = Vec3.new(res.x, gy, res.z)
+        g.epona.vel.y = 0.0f32
+        g.motion.last_ground_y = gy
+    } else {
+        // Reject stepping onto empty !found chasm tiles when grounded (stop/slide along solid cliff edge!)
+        let (gyz, _, _, fz) = query_slab_ground(g.epona.pos.x, res.z, g.epona.pos.y, g.slabs.view_of())
+        let (gyx, _, _, fx) = query_slab_ground(res.x, g.epona.pos.z, g.epona.pos.y, g.slabs.view_of())
+        if fz && std.f32.abs(res.z - g.epona.pos.z) > 1.0e-5f32 {
+            g.epona.pos = Vec3.new(g.epona.pos.x, gyz, res.z)
+            g.epona.speed *= 0.45f32
+            g.motion.last_ground_y = gyz
+        } else if fx && std.f32.abs(res.x - g.epona.pos.x) > 1.0e-5f32 {
+            g.epona.pos = Vec3.new(res.x, gyx, g.epona.pos.z)
+            g.epona.speed *= 0.45f32
+            g.motion.last_ground_y = gyx
+        } else {
+            g.epona.speed = 0.0f32
+        }
+        g.epona.vel.y = 0.0f32
+    }
+
+    g.epona.vel.x = fwd_x * g.epona.speed
+    g.epona.vel.z = fwd_z * g.epona.speed
+    g.epona.stride_phase += g.epona.speed * DT_SEC * 2.4f32
+
+    // Sync Link onto Epona saddle
+    g.player.pos = Vec3.new(g.epona.pos.x, g.epona.pos.y + 1.25f32, g.epona.pos.z)
+    g.player.vel = g.epona.vel
+    g.player.yaw = g.epona.yaw
+    g.player.grounded = g.epona.jump_frames == 0u8
+}
+
+// Environmental Hazard Timers (8s * Max Hearts = 480f/Heart; kills even under Nayru's Love!)
+pub fn player_step_hazard_timers(mut g: GameState) {
+    if g.motion.nayru_timer_frames > 0u16 {
+        g.motion.nayru_timer_frames -= 1u16
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    let link_h = if player_is_adult(g) { LINK_ADULT_HEIGHT } else { LINK_CHILD_HEIGHT }
+    let tunic = player_active_tunic(g)
+    let drowning = (g.motion.loco is .IronBootsWalk)
+        && (g.motion.water_surface_y > g.player.pos.y + link_h * 0.85f32)
+        && tunic != 3u8
+    let heat = (g.zone_id == ZONE_DEATH_MOUNTAIN_CRATER || g.zone_id == ZONE_FIRE_TEMPLE)
+        && tunic != 2u8
+
+    let desired = if drowning {
+        EnvHazardKind.UnderwaterDrown
+    } else if heat {
+        EnvHazardKind.VolcanicHeat
+    } else {
+        EnvHazardKind.None
+    }
+
+    if desired is .None {
+        g.motion.hazard_kind = .None
+        g.motion.hazard_timer_frames = 0u32
+        return
+    }
+
+    if !(g.motion.hazard_kind == desired) || g.motion.hazard_timer_frames == 0u32 {
+        g.motion.hazard_kind = desired
+        g.motion.hazard_timer_frames = player_hazard_max_frames(g.save.slots[sidx].max_hp_sixteenths)
+    }
+
+    if g.motion.hazard_timer_frames > 0u32 {
+        g.motion.hazard_timer_frames -= 1u32
+        if g.motion.hazard_timer_frames == 0u32 {
+            // Canonical N64 rule: drowning & volcanic heat timers KILL EVEN UNDER NAYRU'S LOVE!
+            let _ = player_apply_damage(mut g, 0xFFFFu16, true)
+        }
+    }
+}
+
+// Elastic Follow Camera + 1-Ray AABB Occlusion Pull-In + Smooth Vertical Eye Damping
+priv fn player_step_camera(mut g: GameState) {
+    let link_h = if player_is_adult(g) { LINK_ADULT_HEIGHT } else { LINK_CHILD_HEIGHT }
+
+    if g.cam.cam_mode is .FirstPerson {
+        let eye = Vec3.new(g.player.pos.x, g.player.pos.y + link_h * 0.90f32, g.player.pos.z)
+        let (sy, cy) = std.f32.sin_cos(g.cam.fp_yaw)
+        let (sp, cp) = std.f32.sin_cos(g.cam.fp_pitch)
+        let dir = Vec3.new(sy * cp, sp, -cy * cp)
+        g.cam.pos = eye
+        g.cam.target = Vec3.add(eye, Vec3.scale(dir, 6.0f32))
+        g.cam.pitch = -g.cam.fp_pitch
+        return
+    }
+
+    let target_dist = if g.player.on_epona { 6.8f32 } else { 5.8f32 }
+    if !std.f32.is_finite(g.cam.dist) {
+        g.cam.dist = target_dist
+    }
+    g.cam.dist += (target_dist - g.cam.dist) * 0.15f32
+
+    if !std.f32.is_finite(g.cam.yaw) {
+        g.cam.yaw = g.player.yaw
+    }
+    if g.cam.z_locked || (g.cam.z_navi is .FreeSnap) {
+        g.cam.yaw = g.player.yaw
+        g.cam.idle_align_frames = 0u16
+    } else if g.input.move_mag > 0.05f32 {
+        if g.input.move_y > 0.35f32 {
+            let fwd_t = std.f32.clamp((g.input.move_y - 0.35f32) / 0.65f32, 0.0f32, 1.0f32)
+            let lat_damp = 1.0f32 - std.f32.abs(g.input.move_x) * 0.75f32
+            g.cam.yaw = math_lerp_angle(g.cam.yaw, g.player.yaw, 0.045f32 * fwd_t * lat_damp)
+        }
+        g.cam.idle_align_frames = 0u16
+    } else {
+        if g.cam.idle_align_frames < CAM_IDLE_ALIGN_DELAY {
+            g.cam.idle_align_frames += 1u16
+        } else {
+            g.cam.yaw = math_lerp_angle(g.cam.yaw, g.player.yaw, 0.03f32)
+        }
+    }
+
+    // Separate vertical eye smoothing (<= 0.05 m/frame, opengame-world-physics stair smoothness)
+    let want_eye_y = g.player.pos.y + 1.15f32
+    if !std.f32.is_finite(g.cam.eye_y_smooth) {
+        g.cam.eye_y_smooth = want_eye_y
+    }
+    let dy = std.f32.clamp(want_eye_y - g.cam.eye_y_smooth, -0.05f32, 0.05f32)
+    g.cam.eye_y_smooth += dy
+
+    let pivot = Vec3.new(g.player.pos.x, g.cam.eye_y_smooth, g.player.pos.z)
+    let (cy_s, cy_c) = std.f32.sin_cos(g.cam.yaw)
+    let raw_ideal = Vec3.new(
+        std.f32.clamp(g.player.pos.x - cy_s * g.cam.dist, g.world.min_x + 1.0f32, g.world.max_x - 1.0f32),
+        std.f32.max(1.6f32, g.cam.eye_y_smooth + 1.50f32),
+        std.f32.clamp(g.player.pos.z + cy_c * g.cam.dist, g.world.min_z + 1.0f32, g.world.max_z - 1.0f32)
+    )
+    let occluded = camera_occlusion_pull_in(pivot, raw_ideal, g.colliders.view_of(), 0.25f32)
+    let next_pos = Vec3.lerp(g.cam.pos, occluded, 0.18f32)
+    if next_pos.is_finite() {
+        g.cam.pos = next_pos
+    } else {
+        g.cam.pos = Vec3.new(g.player.pos.x, g.player.pos.y + 2.6f32, g.player.pos.z + 5.8f32)
+    }
+    g.cam.target = if pivot.is_finite() { pivot } else { Vec3.new(0.0f32, 1.15f32, 0.0f32) }
+    g.cam.pitch = 0.14f32
+}
+
+// Main 60 Hz Player Simulation Pass (called inside game_step_playing)
+pub fn player_step_frame(mut g: GameState) {
+    player_sanitize_non_finite(mut g)
+    // Void-out safety guard (lowest legitimate floor/water across all zones/dungeons is -12.0 m)
+    if g.player.pos.y < -50.0f32 {
+        let (rpos, ryaw) = world_lookup_entrance(g.zone_id, 0u8)
+        g.player.pos = rpos
+        g.player.yaw = ryaw
+        g.player.vel = Vec3.zero()
+        g.player.grounded = true
+        g.motion.loco = .Ground
+        g.motion.last_ground_y = rpos.y
+        g.motion.fall_start_y = rpos.y
+    }
+    g.motion.tree_shake_pulse = 0u8
+    g.motion.carry_throw_flag = false
+    g.motion.jump_attack_hit_active = false
+
+    // Tick cooldowns & buffers
+    if g.player.sword_timer > 0u8 {
+        g.player.sword_timer -= 1u8
+    }
+    if g.player.invuln_timer > 0u8 {
+        g.player.invuln_timer -= 1u8
+    }
+    if g.player.bonk_timer > 0u8 {
+        g.player.bonk_timer -= 1u8
+    }
+    if g.motion.coyote_frames > 0u8 {
+        g.motion.coyote_frames -= 1u8
+    }
+    if g.motion.roll_buffer_frames > 0u8 {
+        g.motion.roll_buffer_frames -= 1u8
+    }
+    if g.motion.recovery_frames > 0u8 {
+        g.motion.recovery_frames -= 1u8
+    }
+    if g.motion.swim_stroke_timer > 0u8 {
+        g.motion.swim_stroke_timer -= 1u8
+    }
+    if g.input.is_pressed(BTN_A) {
+        g.motion.roll_buffer_frames = ROLL_BUFFER_FRAMES
+    }
+
+    // L toggles minimap
+    if g.input.is_pressed(BTN_L) {
+        g.player.minimap_visible = !g.player.minimap_visible
+    }
+
+    // Step 1: C-Up First-Person & Z-Targeting
+    if player_step_targeting_and_c_up(mut g) {
+        player_step_hazard_timers(mut g)
+        player_step_camera(mut g)
+        return
+    }
+
+    // Step 2: Shield (R) & Sword Slash (B) — O4 combat with O1 fresh-slot compatibility!
+    let sidx = g.active_slot.to_u64()
+    let two_handed = combat_is_two_handed_drawn(g)
+    let can_guard = !g.player.on_epona && !two_handed && (g.motion.carry is .None)
+        && ((g.motion.loco is .Ground) || (g.motion.loco is .SlopeSlide))
+    g.player.shield_up = can_guard && g.input.is_held(BTN_R)
+
+    let can_swing = !g.player.on_epona && (g.motion.carry is .None)
+        && ((g.motion.loco is .Ground) || (g.motion.loco is .Airborne))
+    if can_swing && g.input.is_pressed(BTN_B) && g.player.sword_timer == 0u8 {
+        combat_on_player_b_press(mut g)
+    }
+
+    // Step 3: Evaluate 14-Tier Context-A
+    let (ctx_act, ctx_idx) = player_eval_context_a(g)
+    g.player.context_action = ctx_act
+    g.motion.active_interact_idx = if ctx_idx >= 0i32 { ctx_idx.to_u16() } else { 0xFFFFu16 }
+
+    // Mounted Epona branch
+    if g.player.on_epona || (g.motion.loco is .MountedEpona) {
+        epona_step_mounted(mut g)
+        player_step_hazard_timers(mut g)
+        player_step_camera(mut g)
+        return
+    }
+
+    let is_adult = player_is_adult(g)
+    let link_h = if is_adult { LINK_ADULT_HEIGHT } else { LINK_CHILD_HEIGHT }
+    let run_speed = if is_adult { LINK_ADULT_RUN_SPEED } else { LINK_CHILD_RUN_SPEED }
+    let boots = player_active_boots(g)
+    let iron_boots = boots == 2u8
+    let hover_boots = boots == 3u8
+    let era = if is_adult { ERA_ADULT } else { ERA_CHILD }
+    let strength = if sidx < SRAM_SLOT_COUNT {
+        player_effective_strength(era, g.save.slots[sidx].upgrades_packed)
+    } else {
+        0u8
+    }
+
+    // Step 4: Handle Rising-Edge Context-A Actions (when not locked in mid-action; BUG-2 allows underwater interact!)
+    let underwater_loco = (g.motion.loco is .UnderwaterDive) || (g.motion.loco is .IronBootsWalk)
+    if g.input.is_pressed(BTN_A) && underwater_loco && ctx_idx >= 0i32
+        && ((ctx_act is .Open) || (ctx_act is .Speak) || (ctx_act is .Check)) {
+        let _ = world_interact_obj(mut g, ctx_idx.to_u64())
+        if !(g.mode is .Playing) {
+            return
+        }
+    }
+    if g.input.is_pressed(BTN_A) && (g.motion.loco is .Ground) {
+        if ctx_act is .Throw {
+            g.motion.carry = .None
+            g.motion.carry_throw_flag = true
+            let li: u64 = 0u64
+            while li < g.lift_props.len() {
+                if g.lift_props[li].state == 1u8 {
+                    let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                    g.lift_props[li].state = 2u8
+                    g.lift_props[li].pos = Vec3.new(g.player.pos.x + sy * 0.6f32, g.player.pos.y + 1.1f32, g.player.pos.z - cy * 0.6f32)
+                    g.lift_props[li].vel = Vec3.new(sy * 8.0f32, 3.8f32, -cy * 8.0f32)
+                }
+                li += 1u64
+            }
+            audio_trigger_sfx(mut g.audio, 380.0f32, 2000u32, 0.16f32)
+        } else if ctx_act is .Drop {
+            g.motion.carry = .None
+            let li: u64 = 0u64
+            while li < g.lift_props.len() {
+                if g.lift_props[li].state == 1u8 {
+                    let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                    g.lift_props[li].state = 0u8
+                    g.lift_props[li].pos = Vec3.new(g.player.pos.x + sy * 0.7f32, g.player.pos.y, g.player.pos.z - cy * 0.7f32)
+                    g.lift_props[li].vel = Vec3.zero()
+                }
+                li += 1u64
+            }
+            audio_trigger_sfx(mut g.audio, 260.0f32, 1600u32, 0.14f32)
+        } else if (ctx_act is .Open) || (ctx_act is .Speak) || (ctx_act is .Check) {
+            if ctx_idx >= 0i32 {
+                let _ = world_interact_obj(mut g, ctx_idx.to_u64())
+                if !(g.mode is .Playing) {
+                    return
+                }
+            } else {
+                enter_dialogue(mut g, 10u16, 15u16)
+                return
+            }
+        } else if ctx_act is .Mount {
+            if epona_mount(mut g) {
+                player_step_hazard_timers(mut g)
+                player_step_camera(mut g)
+                return
+            }
+        } else if ctx_act is .Grab {
+            if ctx_idx >= 1000i32 {
+                let lidx = (ctx_idx - 1000i32).to_u64()
+                if lidx < g.lift_props.len() && strength >= g.lift_props[lidx].strength_req {
+                    g.lift_props[lidx].state = 1u8
+                    g.motion.carry = g.lift_props[lidx].kind
+                    g.motion.sword_drawn = false
+                    audio_trigger_sfx(mut g.audio, 480.0f32, 1800u32, 0.15f32)
+                }
+            } else if ctx_idx >= 0i32 {
+                let bidx = ctx_idx.to_u64()
+                if bidx < g.push_blocks.len() && strength >= g.push_blocks[bidx].strength_req {
+                    g.motion.loco = .BlockGrab
+                    g.motion.active_interact_idx = bidx.to_u16()
+                    audio_trigger_sfx(mut g.audio, 310.0f32, 1600u32, 0.14f32)
+                }
+            }
+        } else if ctx_act is .Climb && ctx_idx >= 0i32 {
+            let cidx = ctx_idx.to_u64()
+            if cidx < g.climbs.len() {
+                let cl = g.climbs[cidx]
+                g.motion.loco = .ClimbSurface
+                g.motion.active_interact_idx = cidx.to_u16()
+                g.player.pos.y = std.f32.max(g.player.pos.y, cl.min_y + 0.15f32)
+                g.player.vel = Vec3.zero()
+                g.player.grounded = false
+                g.motion.sword_drawn = false
+                audio_trigger_sfx(mut g.audio, 420.0f32, 1600u32, 0.14f32)
+                player_step_hazard_timers(mut g)
+                player_step_camera(mut g)
+                return
+            }
+        } else if ctx_act is .Attack {
+            // Jump Attack (Z+A): forward parabolic lunge, 2x damage active!
+            let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+            g.motion.loco = .JumpAttack
+            g.motion.action_timer = JUMP_ATTACK_DURATION_FRAMES
+            g.motion.action_dir_x = sy
+            g.motion.action_dir_z = -cy
+            g.motion.fall_start_y = g.player.pos.y
+            g.player.vel.y = 4.4f32
+            g.player.grounded = false
+            g.player.sword_timer = 22u8
+            g.motion.sword_drawn = true
+            g.motion.jump_attack_hit_active = true
+            g.player.haptic_pulse = true
+            combat_begin_jump_attack(mut g)
+            audio_trigger_sfx(mut g.audio, 420.0f32, 2800u32, 0.20f32)
+        } else if ctx_act is .Roll {
+            let z_active = g.cam.z_locked || (g.cam.z_navi is .FreeSnap)
+            if z_active && g.input.move_y <= -0.45f32 && std.f32.abs(g.input.move_x) < 0.45f32 {
+                // Backflip (Z+Down+A) with 12f mid-air i-frames!
+                let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                g.motion.loco = .Backflip
+                g.motion.action_timer = BACKFLIP_DURATION_FRAMES
+                g.motion.action_dir_x = -sy
+                g.motion.action_dir_z = cy
+                g.motion.fall_start_y = g.player.pos.y
+                g.player.vel.y = 4.6f32
+                g.player.grounded = false
+                g.player.invuln_timer = BACKFLIP_IFRAMES
+                audio_trigger_sfx(mut g.audio, 540.0f32, 2200u32, 0.18f32)
+            } else if z_active && std.f32.abs(g.input.move_x) >= 0.45f32 {
+                // Side-Hop (Z+L/R+A)
+                let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                let sign = if g.input.move_x >= 0.0f32 { 1.0f32 } else { -1.0f32 }
+                g.motion.loco = .SideHop
+                g.motion.action_timer = SIDEHOP_DURATION_FRAMES
+                g.motion.action_dir_x = cy * sign
+                g.motion.action_dir_z = sy * sign
+                g.motion.fall_start_y = g.player.pos.y
+                g.player.vel.y = 3.2f32
+                g.player.grounded = false
+                audio_trigger_sfx(mut g.audio, 500.0f32, 2000u32, 0.18f32)
+            } else {
+                // Forward Roll (27f, 7.2 m/s)
+                g.motion.loco = .Roll
+                g.player.roll_timer = ROLL_DURATION_FRAMES
+                audio_trigger_sfx(mut g.audio, 280.0f32, 2200u32, 0.18f32)
+            }
+        } else if ctx_act is .PutAway {
+            g.motion.sword_drawn = false
+            audio_trigger_sfx(mut g.audio, 360.0f32, 1400u32, 0.12f32)
+        }
+    }
+
+    // Step 5: Locomotion State Machine Update
+    match g.motion.loco {
+        .Roll => {
+            if g.player.roll_timer > 0u8 {
+                g.player.roll_timer -= 1u8
+            }
+            let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+            g.player.vel.x = sy * LINK_ROLL_SPEED
+            g.player.vel.z = -cy * LINK_ROLL_SPEED
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res, hit_w) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            let (res2, tree_idx) = resolve_tree_circles(res, LINK_RADIUS, g.trees.view_of())
+            g.player.pos = player_clamp_xz(g, res2, 0.5f32)
+            if hit_w || tree_idx >= 0i32 {
+                g.player.roll_timer = 0u8
+                g.motion.loco = .Bonk
+                g.player.bonk_timer = BONK_DURATION_FRAMES
+                g.player.vel.x = -sy * 3.0f32
+                g.player.vel.z = cy * 3.0f32
+                g.player.haptic_pulse = true
+                if tree_idx >= 0i32 && tree_idx.to_u64() < g.trees.len() {
+                    g.motion.tree_shake_pulse = 1u8
+                    g.trees[tree_idx.to_u64()].shaken = true
+                }
+                audio_trigger_sfx(mut g.audio, 140.0f32, 3200u32, 0.24f32)
+            } else {
+                let (gy, _, _, found) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+                if found && gy >= g.player.pos.y - 0.45f32 {
+                    g.player.pos.y = gy
+                    g.motion.last_ground_y = gy
+                    if g.player.roll_timer == 0u8 {
+                        g.motion.loco = .Ground
+                    }
+                } else {
+                    g.player.roll_timer = 0u8
+                    g.motion.loco = .Airborne
+                    g.motion.fall_start_y = g.player.pos.y
+                    g.player.grounded = false
+                }
+            }
+        }
+        .Bonk => {
+            g.player.vel.x *= 0.85f32
+            g.player.vel.z *= 0.85f32
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            g.player.pos = player_clamp_xz(g, res, 0.5f32)
+            if g.player.bonk_timer == 0u8 {
+                g.motion.loco = .Ground
+            }
+        }
+        .SideHop => {
+            if g.motion.action_timer > 0u16 {
+                g.motion.action_timer -= 1u16
+            }
+            g.player.vel.x = g.motion.action_dir_x * LINK_SIDEHOP_SPEED
+            g.player.vel.z = g.motion.action_dir_z * LINK_SIDEHOP_SPEED
+            g.player.vel.y -= GRAVITY_MPS2 * DT_SEC
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y + g.player.vel.y * DT_SEC, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res_w, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            let res = player_clamp_xz(g, res_w, 0.5f32)
+            let (gy, _, _, found) = query_slab_ground(res.x, res.z, res.y, g.slabs.view_of())
+            if found && res.y <= gy {
+                g.player.pos = Vec3.new(res.x, gy, res.z)
+                g.player.vel.y = 0.0f32
+                g.player.grounded = true
+                g.motion.last_ground_y = gy
+                let drop = g.motion.fall_start_y - gy
+                if drop > LINK_FALL_DAMAGE_HEIGHT && !g.dungeon.no_fall_damage_room {
+                    let fall_dmg = if drop > LINK_FALL_HEAVY_HEIGHT { 16u16 } else { 8u16 }
+                    let _ = player_apply_damage(mut g, fall_dmg, false)
+                    g.motion.recovery_frames = 12u8
+                }
+                g.motion.loco = .Ground
+            } else if g.motion.action_timer == 0u16 {
+                g.player.pos = res
+                g.player.grounded = false
+                g.motion.loco = .Airborne
+            } else {
+                g.player.pos = res
+            }
+        }
+        .Backflip => {
+            if g.motion.action_timer > 0u16 {
+                g.motion.action_timer -= 1u16
+            }
+            g.player.vel.x = g.motion.action_dir_x * LINK_BACKFLIP_SPEED
+            g.player.vel.z = g.motion.action_dir_z * LINK_BACKFLIP_SPEED
+            g.player.vel.y -= GRAVITY_MPS2 * DT_SEC
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y + g.player.vel.y * DT_SEC, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res_w, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            let res = player_clamp_xz(g, res_w, 0.5f32)
+            let (gy, _, _, found) = query_slab_ground(res.x, res.z, res.y, g.slabs.view_of())
+            if found && res.y <= gy {
+                g.player.pos = Vec3.new(res.x, gy, res.z)
+                g.player.vel.y = 0.0f32
+                g.player.grounded = true
+                g.motion.last_ground_y = gy
+                let drop = g.motion.fall_start_y - gy
+                if drop > LINK_FALL_DAMAGE_HEIGHT && !g.dungeon.no_fall_damage_room {
+                    let fall_dmg = if drop > LINK_FALL_HEAVY_HEIGHT { 16u16 } else { 8u16 }
+                    let _ = player_apply_damage(mut g, fall_dmg, false)
+                    g.motion.recovery_frames = 12u8
+                }
+                g.motion.loco = .Ground
+            } else if g.motion.action_timer == 0u16 {
+                g.player.pos = res
+                g.player.grounded = false
+                g.motion.loco = .Airborne
+            } else {
+                g.player.pos = res
+            }
+        }
+        .JumpAttack => {
+            g.motion.jump_attack_hit_active = true
+            if g.motion.action_timer > 0u16 {
+                g.motion.action_timer -= 1u16
+            }
+            g.player.vel.x = g.motion.action_dir_x * LINK_JUMP_ATTACK_SPEED
+            g.player.vel.z = g.motion.action_dir_z * LINK_JUMP_ATTACK_SPEED
+            g.player.vel.y -= GRAVITY_MPS2 * DT_SEC
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y + g.player.vel.y * DT_SEC, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res_w, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            let res = player_clamp_xz(g, res_w, 0.5f32)
+            let (gy, _, _, found) = query_slab_ground(res.x, res.z, res.y, g.slabs.view_of())
+            if found && res.y <= gy {
+                g.player.pos = Vec3.new(res.x, gy, res.z)
+                g.player.vel = Vec3.zero()
+                g.player.grounded = true
+                g.motion.last_ground_y = gy
+                let drop = g.motion.fall_start_y - gy
+                if drop > LINK_FALL_DAMAGE_HEIGHT && !g.dungeon.no_fall_damage_room {
+                    let fall_dmg = if drop > LINK_FALL_HEAVY_HEIGHT { 16u16 } else { 8u16 }
+                    let _ = player_apply_damage(mut g, fall_dmg, false)
+                    g.motion.recovery_frames = 12u8
+                } else {
+                    g.motion.recovery_frames = JUMP_ATTACK_RECOVERY_FRAMES
+                }
+                g.motion.loco = .Ground
+            } else if g.motion.action_timer == 0u16 {
+                g.player.pos = res
+                g.player.grounded = false
+                g.motion.loco = .Airborne
+            } else {
+                g.player.pos = res
+            }
+        }
+        .HoverFloat => {
+            if !hover_boots || g.motion.hover_frames == 0u16 {
+                g.motion.loco = .Airborne
+                g.motion.fall_start_y = g.player.pos.y
+                g.player.grounded = false
+            } else {
+                g.motion.hover_frames -= 1u16
+                if (g.motion.hover_frames % 15u16) == 0u16 {
+                    g.player.haptic_pulse = true
+                }
+                let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+                let mv = Vec3.add(Vec3.scale(Vec3.new(cs_c, 0.0f32, cs_s), g.input.move_x), Vec3.scale(Vec3.new(cs_s, 0.0f32, -cs_c), g.input.move_y))
+                if mv.len_sq() > 1.0e-5f32 {
+                    let dir = mv.normalize()
+                    g.player.vel.x = g.player.vel.x * 0.94f32 + dir.x * (LINK_ADULT_RUN_SPEED * 0.06f32)
+                    g.player.vel.z = g.player.vel.z * 0.94f32 + dir.z * (LINK_ADULT_RUN_SPEED * 0.06f32)
+                } else {
+                    g.player.vel.x *= 0.94f32
+                    g.player.vel.z *= 0.94f32
+                }
+                g.player.vel.y = 0.0f32
+                let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+                let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+                g.player.pos = player_clamp_xz(g, res, 0.5f32)
+                if g.motion.hover_frames == 0u16 {
+                    g.motion.loco = .Airborne
+                    g.motion.fall_start_y = g.player.pos.y
+                    g.player.grounded = false
+                }
+            }
+        }
+        .Airborne => {
+            // Cucco glide slows vertical terminal descent cleanly!
+            let carrying_cucco = g.motion.carry is .Cucco
+            if carrying_cucco {
+                g.player.vel.y = std.f32.max(-2.0f32, g.player.vel.y - 6.0f32 * DT_SEC)
+            } else {
+                g.player.vel.y -= GRAVITY_MPS2 * DT_SEC
+            }
+            let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+            let mv = Vec3.add(Vec3.scale(Vec3.new(cs_c, 0.0f32, cs_s), g.input.move_x), Vec3.scale(Vec3.new(cs_s, 0.0f32, -cs_c), g.input.move_y))
+            if mv.len_sq() > 1.0e-5f32 {
+                let dir = mv.normalize()
+                let air_ctrl = if carrying_cucco { 3.6f32 } else { 2.4f32 }
+                g.player.vel.x = g.player.vel.x * 0.92f32 + dir.x * air_ctrl * 0.08f32
+                g.player.vel.z = g.player.vel.z * 0.92f32 + dir.z * air_ctrl * 0.08f32
+            }
+
+            let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y + g.player.vel.y * DT_SEC, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            g.player.pos = player_clamp_xz(g, res, 0.5f32)
+
+            // Check LedgeHang capture when descending near a ledge ClimbVolume
+            if g.player.vel.y <= 0.0f32 && (g.motion.carry is .None) {
+                let lidx = player_find_nearby_climb(g, true)
+                if lidx >= 0i32 && g.climbs[lidx.to_u64()].kind == CLIMB_LEDGE {
+                    let cl = g.climbs[lidx.to_u64()]
+                    if g.player.pos.y <= cl.max_y && g.player.pos.y >= cl.max_y - 1.2f32 {
+                        g.motion.loco = .LedgeHang
+                        g.motion.ledge_top_y = cl.max_y
+                        g.motion.active_interact_idx = lidx.to_u16()
+                        g.player.pos.y = cl.max_y - link_h * 0.75f32
+                        g.player.vel = Vec3.zero()
+                        player_step_hazard_timers(mut g)
+                        player_step_camera(mut g)
+                        return
+                    }
+                }
+            }
+
+            // Check Water / Lava / River Drop entry
+            let widx = player_find_water(g.player.pos.x, g.player.pos.y, g.player.pos.z, g.waters.view_of())
+            if widx >= 0i32 {
+                let w = g.waters[widx.to_u64()]
+                if w.kind == VOL_RIVER_DROP {
+                    let _ = world_transition_zone(mut g, w.dst_zone.to_u16(), 3u8)
+                    return
+                } else if w.kind == VOL_LAVA && g.player.pos.y <= w.surface_y + 0.15f32 {
+                    let _ = player_apply_damage(mut g, 8u16, false)
+                    let (pos, yaw) = world_lookup_entrance(g.zone_id, 0u8)
+                    g.player.pos = pos
+                    g.player.yaw = yaw
+                    g.player.vel = Vec3.zero()
+                    g.player.grounded = true
+                    g.motion.loco = .Ground
+                    g.motion.last_ground_y = pos.y
+                    g.motion.fall_start_y = pos.y
+                    player_step_hazard_timers(mut g)
+                    player_step_camera(mut g)
+                    return
+                } else if w.kind == VOL_WATER && g.player.pos.y <= w.surface_y - 0.35f32 {
+                    g.motion.water_surface_y = w.surface_y
+                    g.motion.water_floor_y = w.floor_y
+                    g.player.vel = Vec3.zero()
+                    g.motion.loco = if iron_boots { .IronBootsWalk } else { .SurfaceSwim }
+                    player_step_hazard_timers(mut g)
+                    player_step_camera(mut g)
+                    return
+                }
+            }
+
+            // Ground landing & fall damage check (> 4.5 m negated by landing roll!)
+            let (gy, _, _, found) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+            if found && g.player.pos.y <= gy {
+                g.player.pos.y = gy
+                g.player.vel.y = 0.0f32
+                g.player.grounded = true
+                g.motion.last_ground_y = gy
+                let drop = g.motion.fall_start_y - gy
+                if drop > LINK_FALL_DAMAGE_HEIGHT && !carrying_cucco && !g.dungeon.no_fall_damage_room {
+                    if g.motion.roll_buffer_frames > 0u8 && g.input.move_mag >= STICK_RUN_THRESHOLD
+                        && !iron_boots && (g.motion.carry is .None) {
+                        // Landing roll NEGATES 100% of fall damage!
+                        g.motion.loco = .Roll
+                        g.player.roll_timer = ROLL_DURATION_FRAMES
+                        g.motion.roll_buffer_frames = 0u8
+                        audio_trigger_sfx(mut g.audio, 300.0f32, 2200u32, 0.18f32)
+                    } else {
+                        let fall_dmg = if drop > LINK_FALL_HEAVY_HEIGHT { 16u16 } else { 8u16 }
+                        let _ = player_apply_damage(mut g, fall_dmg, false)
+                        g.motion.recovery_frames = 12u8
+                        g.motion.loco = .Ground
+                    }
+                } else {
+                    g.motion.loco = .Ground
+                }
+            }
+        }
+        .LedgeHang => {
+            g.player.vel = Vec3.zero()
+            if g.input.is_pressed(BTN_A) || g.input.move_y > 0.45f32 {
+                g.motion.loco = .LedgePullUp
+                g.motion.action_timer = LEDGE_PULLUP_FRAMES
+                audio_trigger_sfx(mut g.audio, 460.0f32, 1800u32, 0.15f32)
+            } else if g.input.is_pressed(BTN_B) || g.input.move_y < -0.55f32 {
+                g.motion.loco = .Airborne
+                g.motion.fall_start_y = g.player.pos.y
+                g.player.grounded = false
+            }
+        }
+        .LedgePullUp => {
+            if g.motion.action_timer > 0u16 {
+                g.motion.action_timer -= 1u16
+            }
+            let t = 1.0f32 - (g.motion.action_timer.to_f32() / LEDGE_PULLUP_FRAMES.to_f32())
+            g.player.pos.y = g.player.pos.y + (g.motion.ledge_top_y - g.player.pos.y) * std.f32.clamp(t, 0.15f32, 1.0f32)
+            if g.motion.action_timer == 0u16 {
+                let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                let landed = player_clamp_xz(g, Vec3.new(g.player.pos.x + sy * 0.55f32, g.motion.ledge_top_y, g.player.pos.z - cy * 0.55f32), 0.5f32)
+                g.player.pos = landed
+                g.motion.last_ground_y = g.motion.ledge_top_y
+                g.player.grounded = true
+                g.motion.loco = .Ground
+            }
+        }
+        .SurfaceSwim => {
+            if iron_boots {
+                g.motion.loco = .IronBootsWalk
+                player_step_hazard_timers(mut g)
+                player_step_camera(mut g)
+                return
+            }
+            let widx = player_find_water(g.player.pos.x, g.player.pos.y, g.player.pos.z, g.waters.view_of())
+            if widx < 0i32 {
+                player_exit_water_to_shore(mut g)
+            } else {
+                let w = g.waters[widx.to_u64()]
+                g.motion.water_surface_y = w.surface_y
+                g.motion.water_floor_y = w.floor_y
+                if g.input.is_pressed(BTN_A) {
+                    if g.input.move_mag < 0.25f32 {
+                        // Scale Dive!
+                        let upg = if sidx < SRAM_SLOT_COUNT { g.save.slots[sidx].upgrades_packed } else { 0u16 }
+                        let (_, max_f) = player_scale_dive_spec(upg)
+                        g.motion.dive_breath_frames = max_f
+                        g.motion.loco = .UnderwaterDive
+                        audio_trigger_sfx(mut g.audio, 320.0f32, 2400u32, 0.16f32)
+                    } else {
+                        g.motion.swim_stroke_timer = 18u8
+                        audio_trigger_sfx(mut g.audio, 360.0f32, 1600u32, 0.14f32)
+                    }
+                }
+                let spd = if g.motion.swim_stroke_timer > 0u8 { LINK_SWIM_STROKE_SPEED } else { LINK_SWIM_SPEED }
+                let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+                let mv = Vec3.add(Vec3.scale(Vec3.new(cs_c, 0.0f32, cs_s), g.input.move_x), Vec3.scale(Vec3.new(cs_s, 0.0f32, -cs_c), g.input.move_y))
+                let vx = if mv.len_sq() > 1.0e-5f32 { mv.normalize().x * spd * g.input.move_mag } else { 0.0f32 }
+                let vz = if mv.len_sq() > 1.0e-5f32 { mv.normalize().z * spd * g.input.move_mag } else { 0.0f32 }
+                let prev_pos = g.player.pos
+                let next = player_clamp_xz(
+                    g,
+                    Vec3.new(
+                        g.player.pos.x + (vx + w.current_vx) * DT_SEC,
+                        w.surface_y - link_h * 0.78f32,
+                        g.player.pos.z + (vz + w.current_vz) * DT_SEC
+                    ),
+                    0.5f32
+                )
+                let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+                let clamped = player_clamp_xz(g, res, 0.5f32)
+                let nwidx = player_find_water(clamped.x, clamped.y, clamped.z, g.waters.view_of())
+                if nwidx < 0i32 {
+                    let (gy, _, _, found) = query_slab_ground(clamped.x, clamped.z, w.surface_y + 0.85f32, g.slabs.view_of())
+                    if found && (gy - w.surface_y) <= 1.25f32 {
+                        g.player.pos = Vec3.new(clamped.x, gy, clamped.z)
+                        g.player.vel.y = 0.0f32
+                        g.motion.last_ground_y = gy
+                        g.motion.fall_start_y = gy
+                        g.player.grounded = true
+                        g.motion.loco = .Ground
+                    } else {
+                        g.player.pos = Vec3.new(prev_pos.x, w.surface_y - link_h * 0.78f32, prev_pos.z)
+                        g.player.grounded = false
+                    }
+                } else {
+                    g.player.pos = clamped
+                    g.player.grounded = false
+                }
+            }
+        }
+        .UnderwaterDive => {
+            if iron_boots {
+                g.motion.loco = .IronBootsWalk
+                g.motion.dive_breath_frames = 0u16
+            } else {
+                let upg = if sidx < SRAM_SLOT_COUNT { g.save.slots[sidx].upgrades_packed } else { 0u16 }
+                let (max_depth, _) = player_scale_dive_spec(upg)
+                if g.motion.dive_breath_frames > 0u16 {
+                    g.motion.dive_breath_frames -= 1u16
+                }
+                if g.motion.dive_breath_frames == 0u16 || g.input.is_pressed(BTN_B) {
+                    // Safe auto-surface on breath expiry (Scale diving NEVER kills!)
+                    g.player.pos.y = g.motion.water_surface_y - link_h * 0.78f32
+                    g.motion.loco = .SurfaceSwim
+                } else {
+                    let min_y = std.f32.max(g.motion.water_floor_y + 0.1f32, g.motion.water_surface_y - max_depth)
+                    let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+                    let mv = Vec3.add(Vec3.scale(Vec3.new(cs_c, 0.0f32, cs_s), g.input.move_x), Vec3.scale(Vec3.new(cs_s, 0.0f32, -cs_c), g.input.move_y))
+                    let vx = if mv.len_sq() > 1.0e-5f32 { mv.normalize().x * LINK_DIVE_SPEED * g.input.move_mag } else { 0.0f32 }
+                    let vz = if mv.len_sq() > 1.0e-5f32 { mv.normalize().z * LINK_DIVE_SPEED * g.input.move_mag } else { 0.0f32 }
+                    let vy = if g.input.is_held(BTN_A) { -LINK_DIVE_SPEED } else { -0.4f32 }
+                    let ny = std.f32.clamp(g.player.pos.y + vy * DT_SEC, min_y, g.motion.water_surface_y - 0.5f32)
+                    let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + vx * DT_SEC, ny, g.player.pos.z + vz * DT_SEC), 0.5f32)
+                    let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+                    g.player.pos = player_clamp_xz(g, res, 0.5f32)
+                    // BUG-2: proximity dive-touch pickup for submerged world objects (e.g., Lake Hylia Ruto's Letter Bottle)
+                    let oi: u64 = 0u64
+                    while oi < g.world_objs.len() {
+                        let o = g.world_objs[oi]
+                        if o.active && o.pos.y < g.motion.water_surface_y - 0.5f32
+                            && (o.obj_kind == OBJ_STORY_TRIGGER || o.obj_kind == OBJ_CHEST_ITEM || o.obj_kind == OBJ_DUNGEON_CHEST || o.obj_kind == OBJ_HEART_PIECE) {
+                            let dx = o.pos.x - g.player.pos.x
+                            let dy = o.pos.y - (g.player.pos.y + link_h * 0.5f32)
+                            let dz = o.pos.z - g.player.pos.z
+                            if dx * dx + dy * dy + dz * dz <= 4.84f32 {
+                                let _ = world_interact_obj(mut g, oi)
+                                if !(g.mode is .Playing) {
+                                    return
+                                }
+                            }
+                        }
+                        oi += 1u64
+                    }
+                }
+            }
+        }
+        .IronBootsWalk => {
+            if !iron_boots {
+                // Removing Iron Boots floats cleanly up to surface!
+                g.player.pos.y = g.motion.water_surface_y - link_h * 0.78f32
+                g.motion.loco = .SurfaceSwim
+            } else {
+                let widx = player_find_water(g.player.pos.x, g.player.pos.y, g.player.pos.z, g.waters.view_of())
+                if widx < 0i32 {
+                    player_exit_water_to_shore(mut g)
+                } else {
+                    let w = g.waters[widx.to_u64()]
+                    g.motion.water_surface_y = w.surface_y
+                    g.motion.water_floor_y = w.floor_y
+                    let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+                    let mv = Vec3.add(Vec3.scale(Vec3.new(cs_c, 0.0f32, cs_s), g.input.move_x), Vec3.scale(Vec3.new(cs_s, 0.0f32, -cs_c), g.input.move_y))
+                    let vx = if mv.len_sq() > 1.0e-5f32 { mv.normalize().x * LINK_IRON_WATER_SPEED * g.input.move_mag } else { 0.0f32 }
+                    let vz = if mv.len_sq() > 1.0e-5f32 { mv.normalize().z * LINK_IRON_WATER_SPEED * g.input.move_mag } else { 0.0f32 }
+                    let prev_pos = g.player.pos
+                    let ny = std.f32.max(w.floor_y, g.player.pos.y + LINK_IRON_SINK_VY * DT_SEC)
+                    let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + vx * DT_SEC, ny, g.player.pos.z + vz * DT_SEC), 0.5f32)
+                    let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+                    let clamped = player_clamp_xz(g, res, 0.5f32)
+                    let nwidx = player_find_water(clamped.x, clamped.y, clamped.z, g.waters.view_of())
+                    if nwidx < 0i32 {
+                        let (gy, _, _, found) = query_slab_ground(clamped.x, clamped.z, w.surface_y + 0.85f32, g.slabs.view_of())
+                        if found && (gy - w.surface_y) <= 1.25f32 {
+                            g.player.pos = Vec3.new(clamped.x, gy, clamped.z)
+                            g.player.vel.y = 0.0f32
+                            g.motion.last_ground_y = gy
+                            g.motion.fall_start_y = gy
+                            g.player.grounded = true
+                            g.motion.loco = .Ground
+                        } else {
+                            g.player.pos = Vec3.new(prev_pos.x, clamped.y, prev_pos.z)
+                            g.player.grounded = g.player.pos.y <= w.floor_y + 0.05f32
+                            g.motion.last_ground_y = w.floor_y
+                        }
+                    } else {
+                        g.player.pos = clamped
+                        g.player.grounded = g.player.pos.y <= w.floor_y + 0.05f32
+                        g.motion.last_ground_y = w.floor_y
+                    }
+                    // BUG-2: proximity pickup for submerged world objects while walking with Iron Boots
+                    let oi: u64 = 0u64
+                    while oi < g.world_objs.len() {
+                        let o = g.world_objs[oi]
+                        if o.active && o.pos.y < w.surface_y - 0.5f32
+                            && (o.obj_kind == OBJ_STORY_TRIGGER || o.obj_kind == OBJ_CHEST_ITEM || o.obj_kind == OBJ_DUNGEON_CHEST || o.obj_kind == OBJ_HEART_PIECE) {
+                            let dx = o.pos.x - g.player.pos.x
+                            let dy = o.pos.y - (g.player.pos.y + link_h * 0.5f32)
+                            let dz = o.pos.z - g.player.pos.z
+                            if dx * dx + dy * dy + dz * dz <= 4.84f32 {
+                                let _ = world_interact_obj(mut g, oi)
+                                if !(g.mode is .Playing) {
+                                    return
+                                }
+                            }
+                        }
+                        oi += 1u64
+                    }
+                }
+            }
+        }
+        .ClimbSurface => {
+            let cidx = g.motion.active_interact_idx.to_u64()
+            if cidx >= g.climbs.len() {
+                g.motion.loco = .Airborne
+            } else {
+                let cl = g.climbs[cidx]
+                if g.input.is_pressed(BTN_A) {
+                    // Jump off ladder/vine backward
+                    g.motion.loco = .Airborne
+                    g.motion.fall_start_y = g.player.pos.y
+                    g.player.vel = Vec3.new(cl.normal_x * 3.5f32, 3.4f32, cl.normal_z * 3.5f32)
+                    g.player.grounded = false
+                } else {
+                    g.player.pos.y += g.input.move_y * LINK_CLIMB_SPEED * DT_SEC
+                    if cl.kind != CLIMB_LADDER {
+                        // Vine / Grate allow 2D horizontal traversal; Ladder is vertical-only!
+                        let tx = -cl.normal_z
+                        let tz = cl.normal_x
+                        g.player.pos.x = std.f32.clamp(g.player.pos.x + tx * g.input.move_x * LINK_CLIMB_SPEED * DT_SEC, cl.min_x, cl.max_x)
+                        g.player.pos.z = std.f32.clamp(g.player.pos.z + tz * g.input.move_x * LINK_CLIMB_SPEED * DT_SEC, cl.min_z, cl.max_z)
+                    }
+                    g.player.pos = player_clamp_xz(g, g.player.pos, 0.5f32)
+                    if g.player.pos.y >= cl.max_y {
+                        g.motion.ledge_top_y = cl.max_y
+                        g.motion.loco = .LedgePullUp
+                        g.motion.action_timer = LEDGE_PULLUP_FRAMES
+                    } else if g.player.pos.y <= cl.min_y {
+                        if g.input.move_y < -0.1f32 {
+                            g.player.pos.y = cl.min_y
+                            g.motion.loco = .Ground
+                            g.player.grounded = true
+                        } else {
+                            g.player.pos.y = cl.min_y + 0.05f32
+                        }
+                    }
+                }
+            }
+        }
+        .BlockGrab => {
+            let bidx = g.motion.active_interact_idx.to_u64()
+            if !g.input.is_held(BTN_A) || bidx >= g.push_blocks.len() {
+                g.motion.loco = .Ground
+            } else {
+                let b = g.push_blocks[bidx]
+                let delta = g.input.move_y * LINK_BLOCK_PUSH_SPEED * DT_SEC
+                if b.rail_axis == 0u8 {
+                    let nx = std.f32.clamp(b.pos.x + delta, b.rail_min, b.rail_max)
+                    let moved = nx - b.pos.x
+                    g.push_blocks[bidx].pos.x = nx
+                    g.push_blocks[bidx].cur_offset = nx
+                    g.player.pos.x += moved
+                } else {
+                    let nz = std.f32.clamp(b.pos.z - delta, b.rail_min, b.rail_max)
+                    let moved = nz - b.pos.z
+                    g.push_blocks[bidx].pos.z = nz
+                    g.push_blocks[bidx].cur_offset = nz
+                    g.player.pos.z += moved
+                }
+                g.player.pos = player_clamp_xz(g, g.player.pos, 0.5f32)
+                // One placement, two layers (opengame-world-physics): sync paired collider AABB SAME FRAME!
+                let nb = g.push_blocks[bidx]
+                let col_i = nb.collider_idx.to_u64()
+                if col_i < g.colliders.len() {
+                    g.colliders[col_i] = Aabb {
+                        min: Vec3.new(nb.pos.x - nb.half_ext.x, nb.pos.y, nb.pos.z - nb.half_ext.z),
+                        max: Vec3.new(nb.pos.x + nb.half_ext.x, nb.pos.y + nb.half_ext.y * 2.0f32, nb.pos.z + nb.half_ext.z),
+                    }
+                }
+            }
+        }
+        .SlopeSlide => {
+            let (gy, norm, _, found) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+            if !found || norm.y >= LINK_SLOPE_MAX_NY {
+                g.motion.loco = .Ground
+            } else {
+                let hlen = std.f32.hypot(norm.x, norm.z)
+                let sx = if hlen > 1.0e-4f32 { norm.x / hlen } else { 0.0f32 }
+                let sz = if hlen > 1.0e-4f32 { norm.z / hlen } else { 1.0f32 }
+                g.player.vel.x = sx * LINK_SLOPE_SLIDE_SPEED
+                g.player.vel.z = sz * LINK_SLOPE_SLIDE_SPEED
+                let next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, gy, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+                let (res, _) = resolve_wall_slide_bounded(g.player.pos, next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+                g.player.pos = player_clamp_xz(g, res, 0.5f32)
+                g.motion.last_ground_y = gy
+            }
+        }
+        _ => {
+            // .Ground — Camera-relative 360-deg analog walk/run + Z-target orbital strafe + low-friction Hover/Ice
+            let (cs_s, cs_c) = std.f32.sin_cos(g.cam.yaw)
+            let cam_fwd = Vec3.new(cs_s, 0.0f32, -cs_c)
+            let cam_right = Vec3.new(cs_c, 0.0f32, cs_s)
+            let move_vec = Vec3.add(Vec3.scale(cam_right, g.input.move_x), Vec3.scale(cam_fwd, g.input.move_y))
+            let move_len = move_vec.len()
+
+            let (_, _, cur_sflags, _) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+            let slippery = hover_boots || (cur_sflags & SURF_SLIPPERY_ICE) != 0u8
+
+            let combat_rooted = combat_is_child_hylian_turtle(g)
+                || g.combat.redead_freeze_timer > 0u16
+                || g.combat.grab_mash_target > 0u16
+            if combat_rooted {
+                g.player.vel.x = 0.0f32
+                g.player.vel.z = 0.0f32
+            } else if g.motion.recovery_frames > 0u8 {
+                g.player.vel.x *= 0.65f32
+                g.player.vel.z *= 0.65f32
+            } else if move_len > 1.0e-4f32 {
+                let dir = Vec3.scale(move_vec, 1.0f32 / move_len)
+                let speed = if iron_boots {
+                    LINK_IRON_DRY_SPEED * g.input.move_mag
+                } else if !(g.motion.carry is .None) {
+                    LINK_CARRY_SPEED * g.input.move_mag
+                } else if g.cam.z_locked {
+                    if g.input.move_y < -0.25f32 { LINK_BACKWALK_SPEED * g.input.move_mag } else { LINK_STRAFE_SPEED * g.input.move_mag }
+                } else if g.input.move_mag < STICK_RUN_THRESHOLD {
+                    let t = g.input.move_mag / STICK_RUN_THRESHOLD
+                    LINK_WALK_MIN_SPEED + (LINK_WALK_MAX_SPEED - LINK_WALK_MIN_SPEED) * t
+                } else {
+                    run_speed * g.input.move_mag
+                }
+                if slippery {
+                    g.player.vel.x = g.player.vel.x * 0.88f32 + dir.x * speed * 0.12f32
+                    g.player.vel.z = g.player.vel.z * 0.88f32 + dir.z * speed * 0.12f32
+                } else {
+                    g.player.vel.x = dir.x * speed
+                    g.player.vel.z = dir.z * speed
+                }
+                g.player.stride_phase += speed * DT_SEC * 2.8f32
+                if !g.cam.z_locked {
+                    let desired_yaw = std.f32.atan2(dir.x, -dir.z)
+                    g.player.yaw = math_lerp_angle(g.player.yaw, desired_yaw, 0.28f32)
+                }
+            } else {
+                let damp = if slippery { 0.94f32 } else { 0.65f32 }
+                g.player.vel.x *= damp
+                g.player.vel.z *= damp
+            }
+
+            if g.cam.z_locked {
+                let tidx = g.cam.z_target_idx.to_u64()
+                if tidx < g.targets.len() && g.targets[tidx].active {
+                    let dx = g.targets[tidx].pos.x - g.player.pos.x
+                    let dz = g.targets[tidx].pos.z - g.player.pos.z
+                    g.player.yaw = std.f32.atan2(dx, -dz)
+                }
+            }
+
+            // Clamp/wall-slide FIRST, query ground/slope/water support AFTER the clamp (opengame-world-physics!)
+            let raw_next = player_clamp_xz(g, Vec3.new(g.player.pos.x + g.player.vel.x * DT_SEC, g.player.pos.y, g.player.pos.z + g.player.vel.z * DT_SEC), 0.5f32)
+            let (res_w, _) = resolve_wall_slide_bounded(g.player.pos, raw_next, LINK_RADIUS, link_h, g.colliders.view_of(), -1i32)
+            let (resolved, _) = resolve_tree_circles(res_w, LINK_RADIUS, g.trees.view_of())
+            if resolved.is_finite() {
+                g.player.pos = player_clamp_xz(g, resolved, 0.5f32)
+            } else {
+                g.player.pos = Vec3.new(0.0f32, 0.0f32, 4.5f32)
+                g.player.vel = Vec3.zero()
+            }
+
+            // Check Water / Quicksand / Lava / River Drop entry
+            let widx = player_find_water(g.player.pos.x, g.player.pos.y, g.player.pos.z, g.waters.view_of())
+            if widx >= 0i32 {
+                let w = g.waters[widx.to_u64()]
+                if w.kind == VOL_QUICKSAND && !hover_boots {
+                    // River of Sand pulls Link back cleanly to shelter/bank unless Hover Boots active!
+                    let (pos, yaw) = world_lookup_entrance(g.zone_id, 0u8)
+                    g.player.pos = pos
+                    g.player.yaw = yaw
+                    g.player.vel = Vec3.zero()
+                } else if w.kind == VOL_LAVA && g.player.pos.y <= w.surface_y + 0.15f32 {
+                    let _ = player_apply_damage(mut g, 8u16, false)
+                    let (pos, yaw) = world_lookup_entrance(g.zone_id, 0u8)
+                    g.player.pos = pos
+                    g.player.yaw = yaw
+                    g.player.vel = Vec3.zero()
+                    g.player.grounded = true
+                    g.motion.last_ground_y = pos.y
+                    g.motion.fall_start_y = pos.y
+                } else if w.kind == VOL_WATER && g.player.pos.y <= w.surface_y + 0.05f32 && (w.surface_y - w.floor_y) > link_h * 0.9f32 {
+                    g.motion.water_surface_y = w.surface_y
+                    g.motion.water_floor_y = w.floor_y
+                    g.motion.loco = if iron_boots { .IronBootsWalk } else { .SurfaceSwim }
+                    g.player.grounded = false
+                    player_step_hazard_timers(mut g)
+                    player_step_camera(mut g)
+                    return
+                }
+            }
+
+            let (gy, norm, _, found) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+            if found && gy >= g.player.pos.y - 0.45f32 {
+                g.player.pos.y = gy
+                g.player.grounded = true
+                g.motion.was_grounded = true
+                g.motion.last_ground_y = gy
+                if norm.y < LINK_SLOPE_MAX_NY {
+                    g.motion.loco = .SlopeSlide
+                }
+            } else {
+                // Stepping off a ledge drop-off!
+                let horiz = std.f32.hypot(g.player.vel.x, g.player.vel.z)
+                g.motion.fall_start_y = g.player.pos.y
+                g.player.grounded = false
+                if hover_boots {
+                    // Hover Boots 1.5s (90f) horizontal air float!
+                    g.motion.loco = .HoverFloat
+                    g.motion.hover_frames = HOVER_BOOTS_FRAMES
+                    g.player.vel.y = 0.0f32
+                } else if horiz >= 3.2f32 && !iron_boots {
+                    // Canonical N64 Auto-Jump off ledges while running!
+                    g.motion.loco = .Airborne
+                    g.player.vel.y = LINK_AUTO_JUMP_VY
+                    audio_trigger_sfx(mut g.audio, 440.0f32, 1800u32, 0.16f32)
+                } else {
+                    g.motion.loco = .Airborne
+                    g.player.vel.y = 0.0f32
+                    g.motion.coyote_frames = COYOTE_GRACE_FRAMES
+                }
+            }
+        }
+    }
+
+    // Step 5b: Void-out safety guard (lowest legitimate floor/water across all zones/dungeons is -12.0 m)
+    if g.player.pos.y < -50.0f32 {
+        let (rpos, ryaw) = world_lookup_entrance(g.zone_id, 0u8)
+        g.player.pos = rpos
+        g.player.yaw = ryaw
+        g.player.vel = Vec3.zero()
+        g.player.grounded = true
+        g.motion.loco = .Ground
+        g.motion.last_ground_y = rpos.y
+        g.motion.fall_start_y = rpos.y
+    }
+
+    // Step 6: Update Carried / Thrown LiftProps
+    let li: u64 = 0u64
+    while li < g.lift_props.len() {
+        if g.lift_props[li].state == 1u8 {
+            g.lift_props[li].pos = Vec3.new(g.player.pos.x, g.player.pos.y + link_h + 0.15f32, g.player.pos.z)
+        } else if g.lift_props[li].state == 2u8 {
+            g.lift_props[li].vel.y -= GRAVITY_MPS2 * DT_SEC
+            g.lift_props[li].pos.x += g.lift_props[li].vel.x * DT_SEC
+            g.lift_props[li].pos.y += g.lift_props[li].vel.y * DT_SEC
+            g.lift_props[li].pos.z += g.lift_props[li].vel.z * DT_SEC
+            let (pgy, _, _, _) = query_slab_ground(g.lift_props[li].pos.x, g.lift_props[li].pos.z, g.lift_props[li].pos.y, g.slabs.view_of())
+            if g.lift_props[li].pos.y <= pgy {
+                if g.lift_props[li].kind is .Pot {
+                    g.lift_props[li].state = 3u8
+                    if g.lift_props[li].reward_id > 0u16 {
+                        world_add_rupees(mut g, g.lift_props[li].reward_id)
+                    }
+                } else {
+                    g.lift_props[li].state = 0u8
+                    g.lift_props[li].pos.y = pgy
+                    g.lift_props[li].vel = Vec3.zero()
+                }
+            }
+        }
+        li += 1u64
+    }
+
+    // Step 7: Environmental Hazard Timers (DMC Heat & Iron Boots Underwater Drowning)
+    player_step_hazard_timers(mut g)
+
+    // Step 8: Elastic Follow Camera + Occlusion Pull-In
+    player_step_camera(mut g)
+}

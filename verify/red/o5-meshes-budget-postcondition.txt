@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o5-meshes-budget-postcondition
+# Defect: Emit 250 extra torso box sub-meshes inside mesh_draw_link (meshes.blood), exceeding the <=1,100 visible triangles/frame budget
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o5_all_21_overworld_" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o5_link_variants_") || { echo "FAIL o5-meshes-budget-postcondition check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o5_all_21_overworld_and_12_dungeons_within_1100_tris (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o5_all_21_overworld_and_12_dungeons_within_1100_tris (ocarina_core/tests/audio_mesh_tests.blood:358)
+1274 > 1100
+
+  rerun: blood test ocarina.core.o5_all_21_overworld_and_12_dungeons_within_1100_tris --engine native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+FAIL o5-meshes-budget-postcondition check_failed

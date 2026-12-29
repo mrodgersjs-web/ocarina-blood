@@ -1,0 +1,971 @@
+namespace ocarina.core
+
+// Complete O4 Overworld & Dungeon Bestiary (17+ Core Families + Secondary Foes) & All 8 Dungeon Minibosses
+// Syncs live actors to g.targets (Yellow Navi Z-Target) and triggers dungeon_on_room_enemies_cleared /
+// dungeon_on_miniboss_defeated cleanly. Zero Unsafe, zero top-level globals, zero per-frame heap allocs.
+
+pub fn EnemyActor.empty() -> EnemyActor {
+    EnemyActor {
+        pos: Vec3.zero(),
+        home: Vec3.zero(),
+        vel_x: 0.0f32,
+        vel_z: 0.0f32,
+        yaw: 0.0f32,
+        hp: 0u16,
+        max_hp: 0u16,
+        state_timer: 0u16,
+        stun_timer: 0u16,
+        revive_timer: 0u16,
+        kind: ENEMY_NONE,
+        miniboss_id: MBOSS_NONE,
+        ai_state: EAI_IDLE,
+        flags: 0u8,
+        target_idx: 0xFFu8,
+        partner_idx: 0xFFu8,
+        hurt_timer: 0u8,
+        last_hit_seq: 0u8,
+        dmg_sixteenths: 8u8,
+        stolen_mask: 0u8,
+        active: false,
+        pad: 0u8,
+    }
+}
+
+// Authoritative N64 OoT Stats Table: (max_hp, dmg_sixteenths, initial_flags, radius, rgba)
+pub fn enemy_base_stats(kind: u8, miniboss_id: u8, link_max_hearts: u16) -> (u16, u8, u8, f32, u32) {
+    match kind {
+        1u8 => (1u16, 8u8, 0u8, 0.55f32, pack_rgba(128u32, 108u32, 58u32, 255u32))            // Withered Deku Baba
+        2u8 => (2u16, 8u8, 0u8, 0.60f32, pack_rgba(72u32, 178u32, 66u32, 255u32))             // Deku Baba
+        3u8 => (4u16, 8u8, 0u8, 0.85f32, pack_rgba(52u32, 146u32, 48u32, 255u32))             // Big Deku Baba
+        4u8 => (2u16, 4u8, 0u8, 0.55f32, pack_rgba(116u32, 154u32, 56u32, 255u32))            // Deku Scrub
+        5u8 => (2u16, 8u8, 0u8, 0.45f32, pack_rgba(164u32, 62u32, 56u32, 255u32))             // Gohma Larva
+        6u8 => (1u16, 4u8, 0u8, 0.45f32, pack_rgba(182u32, 174u32, 138u32, 255u32))           // Skullwalltula
+        7u8 => (2u16, 8u8, EFLAG_ARMORED_FRONT, 0.65f32, pack_rgba(168u32, 162u32, 132u32, 255u32)) // Skulltula
+        8u8 => (2u16, 16u8, 0u8, 0.55f32, COL_GOLD)                                           // Gold Skulltula
+        9u8 => (1u16, 4u8, 0u8, 0.45f32, pack_rgba(78u32, 64u32, 114u32, 255u32))             // Keese
+        10u8 => (1u16, 8u8, EFLAG_FIRE_LIT, 0.45f32, pack_rgba(246u32, 108u32, 34u32, 255u32))// Fire Keese
+        11u8 => (1u16, 8u8, EFLAG_ICE_FROZEN, 0.45f32, pack_rgba(116u32, 214u32, 252u32, 255u32)) // Ice Keese
+        12u8 => (2u16, 4u8, 0u8, 0.55f32, pack_rgba(222u32, 214u32, 188u32, 255u32))          // Stalchild
+        13u8 => (6u16, 12u8, EFLAG_ARMORED_FRONT, 1.05f32, pack_rgba(196u32, 148u32, 58u32, 255u32)) // Peahat
+        14u8 => (1u16, 4u8, 0u8, 0.35f32, pack_rgba(214u32, 178u32, 74u32, 255u32))           // Peahat Larva
+        15u8 => (1u16, 8u8, 0u8, 0.55f32, pack_rgba(214u32, 68u32, 72u32, 255u32))            // Octorok
+        16u8 => (2u16, 4u8, 0u8, 0.55f32, pack_rgba(196u32, 112u32, 62u32, 255u32))           // Baby Dodongo
+        17u8 => (6u16, 16u8, EFLAG_ARMORED_FRONT, 0.95f32, pack_rgba(182u32, 96u32, 54u32, 255u32)) // Dodongo
+        18u8 => (6u16, 16u8, 0u8, 0.70f32, pack_rgba(92u32, 178u32, 78u32, 255u32))           // Lizalfos
+        19u8 => (10u16, 24u8, EFLAG_FIRE_LIT, 0.78f32, pack_rgba(202u32, 78u32, 48u32, 255u32)) // Dinolfos
+        20u8 => (10u16, 16u8, EFLAG_ARMORED_FRONT, 0.72f32, pack_rgba(232u32, 226u32, 204u32, 255u32)) // Stalfos
+        21u8 => (4u16, 8u8, 0u8, 0.60f32, pack_rgba(154u32, 112u32, 224u32, 255u32))          // Poe
+        22u8 => (4u16, 0u8, 0u8, 0.75f32, pack_rgba(184u32, 92u32, 248u32, 255u32))           // Big Poe
+        23u8 => (8u16, 4u8, 0u8, 0.60f32, pack_rgba(136u32, 114u32, 86u32, 255u32))           // ReDead
+        24u8 => (8u16, 4u8, 0u8, 0.60f32, pack_rgba(206u32, 194u32, 168u32, 255u32))          // Gibdo
+        25u8 => (4u16, 0u8, 0u8, 0.75f32, pack_rgba(128u32, 112u32, 138u32, 255u32))          // Wallmaster
+        26u8 => (6u16, 8u8, 0u8, 0.75f32, pack_rgba(96u32, 164u32, 118u32, 255u32))           // Floormaster
+        27u8 => (1u16, 4u8, 0u8, 0.38f32, pack_rgba(116u32, 198u32, 136u32, 255u32))          // Mini-Floormaster
+        28u8 => (6u16, 4u8, 0u8, 0.72f32, pack_rgba(218u32, 162u32, 118u32, 255u32))          // Like Like
+        29u8 => (2u16, 12u8, EFLAG_ARMORED_FRONT, 0.68f32, pack_rgba(148u32, 146u32, 158u32, 255u32)) // Beamos
+        30u8 => (4u16, 8u8, EFLAG_ARMORED_FRONT, 0.72f32, pack_rgba(156u32, 144u32, 132u32, 255u32)) // Armos
+        31u8 => (4u16, 8u8, EFLAG_ARMORED_FRONT, 0.68f32, pack_rgba(112u32, 116u32, 126u32, 255u32)) // Wolfos
+        32u8 => (6u16, 16u8, EFLAG_ARMORED_FRONT, 0.74f32, pack_rgba(228u32, 238u32, 248u32, 255u32)) // White Wolfos
+        33u8 => (4u16, 8u8, EFLAG_ICE_FROZEN, 0.70f32, pack_rgba(136u32, 218u32, 252u32, 255u32)) // Freezard
+        34u8 => (2u16, 8u8, 0u8, 0.55f32, pack_rgba(132u32, 216u32, 244u32, 255u32))          // Bari
+        35u8 => (4u16, 8u8, 0u8, 0.65f32, pack_rgba(202u32, 166u32, 68u32, 255u32))           // Anubis
+        36u8 => (2u16, 8u8, EFLAG_FIRE_LIT, 0.50f32, pack_rgba(92u32, 158u32, 248u32, 255u32))// Bubble
+        37u8 => (6u16, 16u8, 0u8, 0.80f32, pack_rgba(158u32, 108u32, 74u32, 255u32))          // Moblin
+        38u8 => (2u16, 8u8, 0u8, 0.55f32, pack_rgba(206u32, 62u32, 58u32, 255u32))            // Tektite
+        39u8 => (4u16, 8u8, EFLAG_FIRE_LIT, 0.55f32, pack_rgba(244u32, 114u32, 34u32, 255u32))// Torch Slug
+        40u8 => (8u16, 16u8, EFLAG_ARMORED_FRONT, 1.10f32, pack_rgba(74u32, 198u32, 114u32, 255u32)) // Big Octo
+        41u8 => {
+            // Dead Hand: 8 HP (Bottom of Well) / 12 HP (Shadow Temple)
+            let hp = if miniboss_id == MBOSS_DEAD_HAND_SHADOW { 12u16 } else { 8u16 }
+            (hp, 16u8, 0u8, 0.95f32, pack_rgba(232u32, 214u32, 218u32, 255u32))
+        }
+        42u8 => {
+            // 4 Poe Sisters: Joelle(10), Beth(12), Amy(10), Meg(10)
+            let hp = if miniboss_id == MBOSS_POE_BETH { 12u16 } else { 10u16 }
+            let col = if miniboss_id == MBOSS_POE_JOELLE {
+                pack_rgba(228u32, 68u32, 68u32, 255u32)
+            } else if miniboss_id == MBOSS_POE_BETH {
+                pack_rgba(74u32, 146u32, 242u32, 255u32)
+            } else if miniboss_id == MBOSS_POE_AMY {
+                pack_rgba(76u32, 218u32, 102u32, 255u32)
+            } else {
+                pack_rgba(186u32, 78u32, 238u32, 255u32)
+            }
+            (hp, 16u8, 0u8, 0.72f32, col)
+        }
+        43u8 => (8u16, 16u8, EFLAG_FIRE_LIT, 0.85f32, pack_rgba(252u32, 126u32, 34u32, 255u32)) // Flare Dancer (1-dmg clamp!)
+        44u8 => {
+            // Dark Link: HP scales directly to Link's Max Heart Containers (3..20)!
+            let clamped = if link_max_hearts < 3u16 { 3u16 } else if link_max_hearts > 20u16 { 20u16 } else { link_max_hearts }
+            (clamped, 16u8, 0u8, 0.65f32, pack_rgba(32u32, 28u32, 46u32, 255u32))
+        }
+        45u8 => {
+            // Iron Knuckle: 30 HP standard / 40 HP Nabooru, massive 4-Heart (64/16) axe!
+            let hp = if miniboss_id == MBOSS_IRON_KNUCKLE_3 { 40u16 } else { 30u16 }
+            (hp, 64u8, 0u8, 0.95f32, pack_rgba(168u32, 152u32, 128u32, 255u32))
+        }
+        _ => (2u16, 8u8, 0u8, 0.60f32, pack_rgba(204u32, 54u32, 62u32, 255u32))
+    }
+}
+
+// ============================================================================
+// SPAWNING & YELLOW NAVI TARGET SYNC (ZERO HEAP ALLOCATIONS!)
+// ============================================================================
+
+pub fn enemies_spawn_actor(mut g: GameState, kind: u8, miniboss_id: u8, pos: Vec3, partner_idx: u8) -> i32 {
+    if kind == ENEMY_NONE {
+        return -1i32
+    }
+    let sidx = g.active_slot.to_u64()
+    let max_hearts = if sidx < SRAM_SLOT_COUNT {
+        g.save.slots[sidx].max_hp_sixteenths >> 4u16
+    } else {
+        3u16
+    }
+    let (hp, dmg16, init_flags, rad, rgba) = enemy_base_stats(kind, miniboss_id, max_hearts)
+
+    // Register Yellow Navi Z-Target prop
+    let tidx: u8 = 0xFFu8
+    if g.targets.len() < MAX_TARGETS {
+        tidx = g.targets.len().to_u8()
+        g.targets.push(TargetProp {
+            pos: pos,
+            radius: rad,
+            height: if kind == ENEMY_IRON_KNUCKLE || kind == ENEMY_MOBLIN { 2.1f32 } else { 1.45f32 },
+            color: rgba,
+            kind: 1u16,
+            hp: hp,
+            max_hp: hp,
+            navi: .Yellow,
+            active: true,
+        })
+    }
+
+    let init_ai = if kind == ENEMY_DEKU_SCRUB || kind == ENEMY_DEAD_HAND {
+        EAI_BURROWED
+    } else if kind == ENEMY_ARMOS || kind == ENEMY_IRON_KNUCKLE {
+        EAI_DORMANT
+    } else {
+        EAI_PATROL
+    }
+
+    let actor = EnemyActor {
+        pos: pos,
+        home: pos,
+        vel_x: 0.0f32,
+        vel_z: 0.0f32,
+        yaw: 0.0f32,
+        hp: hp,
+        max_hp: hp,
+        state_timer: 60u16,
+        stun_timer: 0u16,
+        revive_timer: 0u16,
+        kind: kind,
+        miniboss_id: miniboss_id,
+        ai_state: init_ai,
+        flags: init_flags,
+        target_idx: tidx,
+        partner_idx: partner_idx,
+        hurt_timer: 0u8,
+        last_hit_seq: 0u8,
+        dmg_sixteenths: dmg16,
+        stolen_mask: 0u8,
+        active: true,
+        pad: 0u8,
+    }
+
+    // Recycle inactive slot first so active combat stays 0-alloc!
+    let i: u64 = 0u64
+    let n = g.enemies.len()
+    while i < n {
+        if !g.enemies[i].active {
+            g.enemies[i] = actor
+            return i.to_i32()
+        }
+        i += 1u64
+    }
+    if n < MAX_ENEMIES {
+        g.enemies.push(actor)
+        return n.to_i32()
+    }
+    -1i32
+}
+
+// Spawn Overworld Region Bestiary (strictly >= 10m away from all zone entrances so idle spawn tests never get bumped!)
+pub fn enemies_spawn_for_overworld_zone(mut g: GameState, zone_id: u16, era: u8) {
+    let sidx = g.active_slot.to_u64()
+    let is_night = sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].is_night != 0u8
+    match zone_id {
+        0u16 => {
+            // Adult Kokiri Forest overrun with Deku Babas (Child Kokiri preserves O1 anchors strictly!)
+            if era == ERA_ADULT {
+                let _ = enemies_spawn_actor(mut g, ENEMY_DEKU_BABA, MBOSS_NONE, Vec3.new(-6.0f32, 0.0f32, 10.0f32), 0xFFu8)
+                let _ = enemies_spawn_actor(mut g, ENEMY_BIG_DEKU_BABA, MBOSS_NONE, Vec3.new(6.0f32, 0.0f32, 10.0f32), 0xFFu8)
+            }
+        }
+        2u16 => {
+            // Sacred Forest Meadow: Child Wolfos & Deku Scrub; Adult Club Moblin!
+            if era == ERA_CHILD {
+                let _ = enemies_spawn_actor(mut g, ENEMY_WOLFOS, MBOSS_NONE, Vec3.new(-5.0f32, 0.0f32, 0.0f32), 0xFFu8)
+                let _ = enemies_spawn_actor(mut g, ENEMY_DEKU_SCRUB, MBOSS_NONE, Vec3.new(5.0f32, 0.0f32, -2.0f32), 0xFFu8)
+            } else {
+                let _ = enemies_spawn_actor(mut g, ENEMY_MOBLIN, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -4.0f32), 0xFFu8)
+            }
+        }
+        3u16 => {
+            // Hyrule Field: Child Day Peahats (off-road far from spawns!)
+            if era == ERA_CHILD && !is_night {
+                let _ = enemies_spawn_actor(mut g, ENEMY_PEAHAT, MBOSS_NONE, Vec3.new(-24.0f32, 0.0f32, -22.0f32), 0xFFu8)
+                let _ = enemies_spawn_actor(mut g, ENEMY_PEAHAT, MBOSS_NONE, Vec3.new(26.0f32, 0.0f32, 18.0f32), 0xFFu8)
+            }
+        }
+        5u16 => {
+            // Adult Ruined Market infested with ReDeads (well clear of south/north entrances!)
+            if era == ERA_ADULT {
+                let _ = enemies_spawn_actor(mut g, ENEMY_REDEAD, MBOSS_NONE, Vec3.new(-6.0f32, 0.0f32, 2.0f32), 0xFFu8)
+                let _ = enemies_spawn_actor(mut g, ENEMY_REDEAD, MBOSS_NONE, Vec3.new(6.0f32, 0.0f32, -2.0f32), 0xFFu8)
+            }
+        }
+        9u16 => {
+            // Kakariko Graveyard: Poes & ReDead
+            let _ = enemies_spawn_actor(mut g, ENEMY_POE, MBOSS_NONE, Vec3.new(-4.0f32, 0.0f32, -6.0f32), 0xFFu8)
+        }
+        10u16 => {
+            // Death Mountain Trail: Tektites on flank
+            let _ = enemies_spawn_actor(mut g, ENEMY_TEKTITE, MBOSS_NONE, Vec3.new(-10.0f32, 6.0f32, -5.0f32), 0xFFu8)
+        }
+        13u16 => {
+            // Zora's River: Octorok in canyon stream
+            let _ = enemies_spawn_actor(mut g, ENEMY_OCTOROK, MBOSS_NONE, Vec3.new(4.0f32, 0.0f32, 7.0f32), 0xFFu8)
+        }
+        16u16 => {
+            // Lake Hylia: Tektite far shore
+            let _ = enemies_spawn_actor(mut g, ENEMY_TEKTITE, MBOSS_NONE, Vec3.new(-14.0f32, 0.0f32, -16.0f32), 0xFFu8)
+        }
+        _ => {}
+    }
+}
+
+// Spawn Dungeon Room Enemies & All 8 Dungeon Minibosses (called inside dungeon_load_room)
+pub fn enemies_spawn_for_dungeon_room(mut g: GameState, d_idx: u8, room_id: u8, enemy_count: u8, miniboss_id: u8) {
+    if enemy_count == 0u8 && miniboss_id == MBOSS_NONE {
+        return
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx < SRAM_SLOT_COUNT && d_idx.to_u64() < g.save.slots[sidx].dungeons.len() && miniboss_id > 0u8 {
+        let mbit = 1u64 << (miniboss_id.to_u64() & 63u64)
+        if (g.save.slots[sidx].dungeons[d_idx.to_u64()].minibosses_cleared & mbit) != 0u64 {
+            return
+        }
+    }
+
+    // 1. All 8 Dungeon Minibosses (exact canonical setups!)
+    if miniboss_id != MBOSS_NONE {
+        match miniboss_id {
+            1u8 => {
+                // Dodongo's Cavern Lizalfos Pair #1
+                let a = enemies_spawn_actor(mut g, ENEMY_LIZALFOS, miniboss_id, Vec3.new(-2.8f32, 0.0f32, -2.5f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_LIZALFOS, miniboss_id, Vec3.new(2.8f32, 0.0f32, -2.5f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            2u8 => {
+                // Dodongo's Cavern Lizalfos Pair #2
+                let a = enemies_spawn_actor(mut g, ENEMY_LIZALFOS, miniboss_id, Vec3.new(-2.8f32, 0.0f32, -2.5f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_LIZALFOS, miniboss_id, Vec3.new(2.8f32, 0.0f32, -2.5f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            3u8 => {
+                let _ = enemies_spawn_actor(mut g, ENEMY_BIG_OCTO, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8)
+                return
+            }
+            4u8 => {
+                let _ = enemies_spawn_actor(mut g, ENEMY_WHITE_WOLFOS, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8)
+                return
+            }
+            5u8 => {
+                let _ = enemies_spawn_actor(mut g, ENEMY_DEAD_HAND, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8)
+                return
+            }
+            6u8 => {
+                // Forest Temple Stalfos #1
+                let _ = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8)
+                return
+            }
+            7u8 => {
+                // Forest Temple Stalfos Pair #2 (pair revive window!)
+                let a = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(-2.5f32, 0.0f32, -2.5f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(2.5f32, 0.0f32, -2.5f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            8u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8); return }
+            9u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8); return }
+            10u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8); return }
+            11u8 => {
+                // Meg: 1 real Poe Sister + 3 spinning clones (EFLAG_IS_CLONE)
+                let _ = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.5f32), 0xFFu8)
+                let c1 = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, MBOSS_NONE, Vec3.new(-3.2f32, 0.0f32, -1.5f32), 0xFFu8)
+                let c2 = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, MBOSS_NONE, Vec3.new(3.2f32, 0.0f32, -1.5f32), 0xFFu8)
+                let c3 = enemies_spawn_actor(mut g, ENEMY_POE_SISTER, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, 1.5f32), 0xFFu8)
+                if c1 >= 0i32 { g.enemies[c1.to_u64()].flags |= EFLAG_IS_CLONE }
+                if c2 >= 0i32 { g.enemies[c2.to_u64()].flags |= EFLAG_IS_CLONE }
+                if c3 >= 0i32 { g.enemies[c3.to_u64()].flags |= EFLAG_IS_CLONE }
+                return
+            }
+            12u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_FLARE_DANCER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8); return }
+            13u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_FLARE_DANCER, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8); return }
+            14u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_DARK_LINK, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8); return }
+            15u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_DEAD_HAND, miniboss_id, Vec3.new(0.0f32, 0.0f32, -2.5f32), 0xFFu8); return }
+            16u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.5f32), 0xFFu8); return }
+            17u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.5f32), 0xFFu8); return }
+            18u8 => { let _ = enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, miniboss_id, Vec3.new(0.0f32, 0.0f32, -3.5f32), 0xFFu8); return }
+            19u8 => {
+                let a = enemies_spawn_actor(mut g, ENEMY_DINOLFOS, miniboss_id, Vec3.new(-2.6f32, 0.0f32, -2.5f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_DINOLFOS, miniboss_id, Vec3.new(2.6f32, 0.0f32, -2.5f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            20u8 => {
+                let a = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(-2.6f32, 0.0f32, -2.5f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(2.6f32, 0.0f32, -2.5f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            21u8 => {
+                let a = enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, miniboss_id, Vec3.new(-3.0f32, 0.0f32, -3.0f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, miniboss_id, Vec3.new(3.0f32, 0.0f32, -3.0f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            22u8 => {
+                let a = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(-2.5f32, 0.0f32, -2.0f32), 0xFFu8)
+                let b = enemies_spawn_actor(mut g, ENEMY_STALFOS, miniboss_id, Vec3.new(2.5f32, 0.0f32, -2.0f32), if a >= 0i32 { a.to_u8() } else { 0xFFu8 })
+                if a >= 0i32 && b >= 0i32 { g.enemies[a.to_u64()].partner_idx = b.to_u8() }
+                return
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Standard Dungeon Room Bestiary by Dungeon Theme
+    let kind: u8 = match d_idx {
+        0u8 => if (room_id & 1u8) == 0u8 { ENEMY_DEKU_BABA } else { ENEMY_SKULLTULA }
+        1u8 => if (room_id & 1u8) == 0u8 { ENEMY_BABY_DODONGO } else { ENEMY_DODONGO }
+        2u8 => if (room_id & 1u8) == 0u8 { ENEMY_BARI } else { ENEMY_OCTOROK }
+        3u8 => if (room_id & 1u8) == 0u8 { ENEMY_FREEZARD } else { ENEMY_ICE_KEESE }
+        4u8 => if (room_id & 1u8) == 0u8 { ENEMY_GIBDO } else { ENEMY_WALLMASTER }
+        5u8 => if (room_id & 1u8) == 0u8 { ENEMY_SKULLTULA } else { ENEMY_FLOORMASTER }
+        6u8 => if (room_id & 1u8) == 0u8 { ENEMY_TORCH_SLUG } else { ENEMY_FIRE_KEESE }
+        7u8 => if (room_id & 1u8) == 0u8 { ENEMY_TEKTITE } else { ENEMY_LIKE_LIKE }
+        8u8 => if (room_id & 1u8) == 0u8 { ENEMY_REDEAD } else { ENEMY_GIBDO }
+        9u8 => if (room_id & 1u8) == 0u8 { ENEMY_ANUBIS } else { ENEMY_BEAMOS }
+        10u8 => if (room_id & 1u8) == 0u8 { ENEMY_DINOLFOS } else { ENEMY_WOLFOS }
+        _ => ENEMY_BUBBLE
+    }
+    let cnt = if enemy_count > 4u8 { 4u8 } else { enemy_count }
+    let i: u8 = 0u8
+    while i < cnt {
+        let sx = -3.0f32 + i.to_f32() * 2.0f32
+        let sz = -2.5f32 - (i & 1u8).to_f32() * 1.6f32
+        let spawn_kind = if d_idx == 1u8 && (room_id == 1u8 || room_id == 4u8) && i == 1u8 {
+            ENEMY_FIRE_KEESE
+        } else {
+            kind
+        }
+        let _ = enemies_spawn_actor(mut g, spawn_kind, MBOSS_NONE, Vec3.new(sx, 0.0f32, sz), 0xFFu8)
+        i += 1u8
+    }
+}
+
+// Sun's Song Freezes ALL Active ReDeads & Gibdos for 15 seconds (900 frames)!
+pub fn enemies_on_suns_song(mut g: GameState) -> u32 {
+    let frozen: u32 = 0u32
+    let i: u64 = 0u64
+    let n = g.enemies.len()
+    while i < n {
+        let e = g.enemies[i]
+        if e.active && (e.kind == ENEMY_REDEAD || e.kind == ENEMY_GIBDO) {
+            g.enemies[i].ai_state = EAI_STUNNED
+            g.enemies[i].stun_timer = 900u16
+            frozen += 1u32
+        }
+        i += 1u64
+    }
+    frozen
+}
+
+// ============================================================================
+// AUTHENTIC BESTIARY & MINIBOSS DAMAGE, IMMUNITY, SPLIT & DEATH RULES
+// ============================================================================
+
+priv fn enemies_restore_like_like_gear(mut g: GameState, stolen_mask: u8) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || stolen_mask == 0u8 {
+        return
+    }
+    let sh_bit = stolen_mask & 0x07u8
+    let tu_bit = (stolen_mask >> 3u8) & 0x07u8
+    if sh_bit != 0u8 {
+        g.save.slots[sidx].shields_owned |= sh_bit
+        if g.save.slots[sidx].equipped_gear[1u64] == 0u8 {
+            g.save.slots[sidx].equipped_gear[1u64] = if sh_bit == SHIELD_HYLIAN_BIT { 2u8 } else { 1u8 }
+        }
+    }
+    if tu_bit != 0u8 {
+        g.save.slots[sidx].tunics_owned |= tu_bit
+    }
+    g.combat.stolen_shield_bit = 0u8
+    g.combat.stolen_tunic_bit = 0u8
+    world_mark_progress_dirty(mut g)
+    audio_trigger_sfx(mut g.audio, 1174.66f32, 4200u32, 0.20f32)
+}
+
+priv fn enemies_on_actor_killed(mut g: GameState, e_idx: u64) {
+    let e = g.enemies[e_idx]
+
+    // 1. Stalfos Pair Revive Rule: if partner Stalfos is still alive, enter EAI_DOWNED_REVIVE (900f = 15s)!
+    if e.kind == ENEMY_STALFOS && e.partner_idx != 0xFFu8 && e.partner_idx.to_u64() < g.enemies.len() {
+        let p = g.enemies[e.partner_idx.to_u64()]
+        if p.active && p.ai_state != EAI_DOWNED_REVIVE {
+            g.enemies[e_idx].hp = 0u16
+            g.enemies[e_idx].ai_state = EAI_DOWNED_REVIVE
+            g.enemies[e_idx].revive_timer = 900u16
+            return
+        } else if p.active && p.ai_state == EAI_DOWNED_REVIVE {
+            // Both partners defeated within window -> kill downed partner permanently!
+            g.enemies[e.partner_idx.to_u64()].active = false
+            let pt = p.target_idx.to_u64()
+            if pt < g.targets.len() {
+                g.targets[pt].active = false
+            }
+        }
+    }
+
+    // Mark enemy inactive & clear Yellow Navi target
+    g.enemies[e_idx].active = false
+    g.enemies[e_idx].hp = 0u16
+    if e.target_idx != 0xFFu8 && e.target_idx.to_u64() < g.targets.len() {
+        g.targets[e.target_idx.to_u64()].active = false
+    }
+
+    // 2. Like Like drops stolen Deku/Hylian Shield & Goron/Zora Tunic immediately on kill!
+    if e.kind == ENEMY_LIKE_LIKE && e.stolen_mask != 0u8 {
+        enemies_restore_like_like_gear(mut g, e.stolen_mask)
+        g.enemies[e_idx].stolen_mask = 0u8
+    }
+
+    // 3. ReDead Mourning Rule: nearby ReDeads mourn fallen ReDead (Gibdos do NOT mourn!)
+    if e.kind == ENEMY_REDEAD {
+        let k: u64 = 0u64
+        while k < g.enemies.len() {
+            if k != e_idx && g.enemies[k].active && g.enemies[k].kind == ENEMY_REDEAD {
+                let dx = g.enemies[k].pos.x - e.pos.x
+                let dz = g.enemies[k].pos.z - e.pos.z
+                if dx * dx + dz * dz <= 144.0f32 {
+                    g.enemies[k].ai_state = EAI_MOURNING
+                    g.enemies[k].state_timer = 300u16
+                }
+            }
+            k += 1u64
+        }
+    }
+
+    // 4. Floormaster splits into 3 x 1 HP Mini-Floormasters on lethal hit!
+    if e.kind == ENEMY_FLOORMASTER {
+        let m: i32 = 0i32
+        while m < 3i32 {
+            let ox = (m - 1i32).to_f32() * 1.2f32
+            let mi = enemies_spawn_actor(mut g, ENEMY_MINI_FLOORMASTER, MBOSS_NONE, Vec3.new(e.pos.x + ox, e.pos.y, e.pos.z), 0xFFu8)
+            if mi >= 0i32 {
+                g.enemies[mi.to_u64()].revive_timer = 600u16
+            }
+            m += 1i32
+        }
+    }
+
+    // 5. Deku Baba drops Deku Stick (if stiff upright) or Deku Nut; Gold Skulltula grants token!
+    let sidx = g.active_slot.to_u64()
+    if sidx < SRAM_SLOT_COUNT {
+        if e.kind == ENEMY_WITHERED_BABA || (e.kind == ENEMY_DEKU_BABA && (e.flags & EFLAG_STIFF_STICK) != 0u8) {
+            let cap = item_stick_cap(g.save.slots[sidx].upgrades_packed)
+            if g.save.slots[sidx].ammo[AMMO_DEKU_STICK] < cap {
+                g.save.slots[sidx].ammo[AMMO_DEKU_STICK] += 1u8
+            }
+        } else if e.kind == ENEMY_DEKU_BABA || e.kind == ENEMY_BIG_DEKU_BABA {
+            let cap = item_nut_cap(g.save.slots[sidx].upgrades_packed)
+            if g.save.slots[sidx].ammo[AMMO_DEKU_NUT] < cap {
+                g.save.slots[sidx].ammo[AMMO_DEKU_NUT] += 1u8
+            }
+        } else if e.kind == ENEMY_GOLD_SKULLTULA {
+            if g.save.slots[sidx].skulltula_tokens < 100u16 {
+                g.save.slots[sidx].skulltula_tokens += 1u16
+                world_mark_progress_dirty(mut g)
+            }
+        } else if e.kind == ENEMY_POE {
+            let _ = items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_POE)
+        } else if e.kind == ENEMY_BIG_POE {
+            let _ = items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_BIG_POE)
+        }
+    }
+
+    // 6. Meg Poe Sister real kill clears all fake clones immediately
+    if e.kind == ENEMY_POE_SISTER && e.miniboss_id == MBOSS_POE_MEG {
+        let k: u64 = 0u64
+        while k < g.enemies.len() {
+            if g.enemies[k].active && g.enemies[k].kind == ENEMY_POE_SISTER && (g.enemies[k].flags & EFLAG_IS_CLONE) != 0u8 {
+                g.enemies[k].active = false
+                let ct = g.enemies[k].target_idx.to_u64()
+                if ct < g.targets.len() { g.targets[ct].active = false }
+            }
+            k += 1u64
+        }
+    }
+
+    // 7. Notify O3 Dungeon Callbacks when Miniboss or All Room Enemies are cleared!
+    if ZoneId.from_u16(g.zone_id).is_dungeon() {
+        if e.miniboss_id != MBOSS_NONE {
+            // Ensure no other active enemy shares this miniboss_id (e.g. pairs!)
+            let more_mb = false
+            let k: u64 = 0u64
+            while k < g.enemies.len() {
+                if g.enemies[k].active && g.enemies[k].miniboss_id == e.miniboss_id {
+                    more_mb = true
+                }
+                k += 1u64
+            }
+            if !more_mb {
+                let _ = dungeon_on_miniboss_defeated(mut g, e.miniboss_id)
+                return
+            }
+        } else {
+            let any_alive = false
+            let k: u64 = 0u64
+            while k < g.enemies.len() {
+                if g.enemies[k].active {
+                    any_alive = true
+                }
+                k += 1u64
+            }
+            if !any_alive && g.dungeon.room_enemies_alive > 0u8 {
+                let _ = dungeon_on_room_enemies_cleared(mut g)
+            }
+        }
+    }
+}
+
+pub fn enemies_apply_hit(
+    mut g: GameState,
+    e_idx: u64,
+    raw_dmg: u16,
+    weapon_id: u8,
+    elem: u8,
+    hit_flags: u8,
+) -> bool {
+    if e_idx >= g.enemies.len() || !g.enemies[e_idx].active {
+        return false
+    }
+    let is_z_targeted = (hit_flags & HIT_FLAG_Z_TARGETED) != 0u8
+    let is_jump_or_back = (hit_flags & HIT_FLAG_JUMP_OR_BACK) != 0u8
+    let e = g.enemies[e_idx]
+    if e.ai_state == EAI_DOWNED_REVIVE {
+        return false
+    }
+
+    // Fake Poe Sister Meg clone dissipates harmlessly on hit without harming real Meg!
+    if e.kind == ENEMY_POE_SISTER && (e.flags & EFLAG_IS_CLONE) != 0u8 {
+        g.enemies[e_idx].active = false
+        if e.target_idx != 0xFFu8 && e.target_idx.to_u64() < g.targets.len() {
+            g.targets[e.target_idx.to_u64()].active = false
+        }
+        return true
+    }
+
+    // Deku Nut / Boomerang / Ice Arrow stun effects
+    if weapon_id == WEAPON_DEKU_NUT {
+        g.enemies[e_idx].ai_state = EAI_STUNNED
+        g.enemies[e_idx].stun_timer = 240u16
+        return true
+    }
+    if weapon_id == WEAPON_ICE_ARROW && e.kind != ENEMY_FREEZARD {
+        g.enemies[e_idx].flags |= EFLAG_ICE_FROZEN
+        g.enemies[e_idx].ai_state = EAI_STUNNED
+        g.enemies[e_idx].stun_timer = 180u16
+    }
+
+    // Deku Scrub: invulnerable while burrowed; reflected nut flushes out!
+    if e.kind == ENEMY_DEKU_SCRUB {
+        if weapon_id == WEAPON_REFLECTED || weapon_id == WEAPON_MEGATON_HAMMER {
+            g.enemies[e_idx].ai_state = EAI_FLEEING
+            g.enemies[e_idx].stun_timer = 180u16
+        } else if e.ai_state == EAI_BURROWED {
+            return false
+        }
+    }
+
+    // Poe: vanishes & turns intangible while Z-targeted!
+    if e.kind == ENEMY_POE && is_z_targeted && (e.flags & EFLAG_INVISIBLE_Z) != 0u8 {
+        return false
+    }
+
+    // Anubis: immune to physical weapons — Fire / Din's Fire ONLY!
+    if e.kind == ENEMY_ANUBIS && elem != ELEM_FIRE && weapon_id != WEAPON_DINS_FIRE && weapon_id != WEAPON_FIRE_ARROW {
+        return false
+    }
+
+    // Beamos: Bomb / Bombchu ONLY (immune to sword)!
+    if e.kind == ENEMY_BEAMOS && weapon_id != WEAPON_BOMB && weapon_id != WEAPON_BOMBCHU {
+        return false
+    }
+
+    // Gibdo authentic N64 quirk: Din's Fire damages & ignites, Fire Arrows do NOT damage/ignite!
+    if e.kind == ENEMY_GIBDO && weapon_id == WEAPON_FIRE_ARROW {
+        return false
+    }
+
+    // Armored front (Skulltula, Peahat spinning, Dodongo front, Stalfos guard, Wolfos, Big Octo)
+    if (e.flags & EFLAG_ARMORED_FRONT) != 0u8 && e.ai_state != EAI_STUNNED {
+        if e.kind == ENEMY_BIG_OCTO {
+            if weapon_id == WEAPON_BOOMERANG {
+                g.enemies[e_idx].ai_state = EAI_STUNNED
+                g.enemies[e_idx].stun_timer = 180u16
+                return true
+            }
+            if !is_jump_or_back {
+                return false
+            }
+        } else if e.kind == ENEMY_DODONGO {
+            if weapon_id != WEAPON_BOMB && weapon_id != WEAPON_BOMBCHU && !is_jump_or_back {
+                return false
+            }
+        } else if e.kind == ENEMY_STALFOS {
+            if !is_jump_or_back && weapon_id != WEAPON_BOMB && weapon_id != WEAPON_DINS_FIRE && weapon_id != WEAPON_BIGGORON {
+                return false
+            }
+        } else if e.kind == ENEMY_SKULLTULA || e.kind == ENEMY_PEAHAT || e.kind == ENEMY_WOLFOS || e.kind == ENEMY_WHITE_WOLFOS {
+            if !is_jump_or_back && elem != ELEM_EXPLOSIVE && elem != ELEM_FIRE && weapon_id != WEAPON_SLINGSHOT && weapon_id != WEAPON_BOW && weapon_id != WEAPON_HOOKSHOT && weapon_id != WEAPON_LONGSHOT {
+                return false
+            }
+        }
+    }
+
+    // Dead Hand: buried until grabbed/emerged!
+    if e.kind == ENEMY_DEAD_HAND && e.ai_state == EAI_BURROWED {
+        return false
+    }
+
+    // Flare Dancer (Miniboss #6): Hookshot/Longshot/Bomb strips flame cloak to expose core;
+    // exposed core enforces STRICT 1-DMG CLAMP on non-Master-Sword weapons!
+    if e.kind == ENEMY_FLARE_DANCER {
+        if e.ai_state != EAI_EXPOSED_CORE {
+            if weapon_id == WEAPON_HOOKSHOT || weapon_id == WEAPON_LONGSHOT || weapon_id == WEAPON_BOMB || weapon_id == WEAPON_BOMBCHU {
+                g.enemies[e_idx].ai_state = EAI_EXPOSED_CORE
+                g.enemies[e_idx].state_timer = 240u16
+                g.enemies[e_idx].flags &= EFLAG_FIRE_LIT ^ 0xFFu8
+                return true
+            }
+            return false
+        }
+    }
+
+    // Dark Link (Miniboss #7): Parries Z-targeted Master Sword swings; vulnerable to Hammer, Din's Fire, Biggoron, untargeted!
+    if e.kind == ENEMY_DARK_LINK {
+        if is_z_targeted && weapon_id == WEAPON_MASTER && e.ai_state != EAI_STUNNED {
+            audio_trigger_sfx(mut g.audio, 920.0f32, 1600u32, 0.18f32)
+            return false
+        }
+    }
+
+    // Iron Knuckle wakes up from throne when struck!
+    if e.kind == ENEMY_IRON_KNUCKLE && e.ai_state == EAI_DORMANT {
+        g.enemies[e_idx].ai_state = EAI_CHASE
+    }
+    if e.kind == ENEMY_ARMOS && e.ai_state == EAI_DORMANT {
+        g.enemies[e_idx].ai_state = EAI_CHASE
+    }
+
+    // Deku Baba hit while lunging stiffens upright (guarantees Deku Stick drop!)
+    if e.kind == ENEMY_DEKU_BABA && e.ai_state == EAI_ATTACK {
+        g.enemies[e_idx].flags |= EFLAG_STIFF_STICK
+    }
+
+    // Compute final effective damage (with strict Flare Dancer 1-dmg clamp & Wolfos back 2x!)
+    let eff_dmg = raw_dmg
+    if e.kind == ENEMY_FLARE_DANCER && weapon_id != WEAPON_MASTER && eff_dmg > 1u16 {
+        eff_dmg = 1u16
+    }
+    if e.kind == ENEMY_DODONGO && (weapon_id == WEAPON_BOMB || weapon_id == WEAPON_BOMBCHU) {
+        eff_dmg = 4u16
+    }
+    if (e.kind == ENEMY_WOLFOS || e.kind == ENEMY_WHITE_WOLFOS) && is_jump_or_back {
+        eff_dmg = eff_dmg * 2u16
+    }
+    if weapon_id == WEAPON_BOOMERANG && e.kind != ENEMY_KEESE && e.kind != ENEMY_FIRE_KEESE && e.kind != ENEMY_ICE_KEESE && e.kind != ENEMY_BARI && e.kind != ENEMY_SKULLWALLTULA && e.kind != ENEMY_PEAHAT_LARVA {
+        g.enemies[e_idx].ai_state = EAI_STUNNED
+        g.enemies[e_idx].stun_timer = 150u16
+        return true
+    }
+    if eff_dmg == 0u16 {
+        return true
+    }
+
+    g.enemies[e_idx].hurt_timer = 10u8
+    if g.enemies[e_idx].hp > eff_dmg {
+        g.enemies[e_idx].hp -= eff_dmg
+        // Iron Knuckle Armor Shatter at half HP -> EFLAG_ARMOR_BROKEN (2x speed!)
+        if e.kind == ENEMY_IRON_KNUCKLE && (e.flags & EFLAG_ARMOR_BROKEN) == 0u8
+            && g.enemies[e_idx].hp <= (e.max_hp >> 1u16) {
+            g.enemies[e_idx].flags |= EFLAG_ARMOR_BROKEN
+            g.player.haptic_pulse = true
+            audio_trigger_sfx(mut g.audio, 260.0f32, 4800u32, 0.24f32)
+        }
+    } else {
+        enemies_on_actor_killed(mut g, e_idx)
+    }
+    true
+}
+
+// Like Like Swallow & Equipment Devour (steals Deku/Hylian Shield & Goron/Zora Tunic; NEVER Mirror Shield or Kokiri Tunic!)
+pub fn enemies_like_like_swallow(mut g: GameState, e_idx: u64) -> bool {
+    if e_idx >= g.enemies.len() || !g.enemies[e_idx].active || g.enemies[e_idx].kind != ENEMY_LIKE_LIKE {
+        return false
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return false
+    }
+    let mask: u8 = g.enemies[e_idx].stolen_mask
+    // Steal Deku (1) or Hylian (2) Shield — NEVER Mirror Shield (3)!
+    let eq_sh = g.save.slots[sidx].equipped_gear[1u64]
+    if eq_sh == 1u8 && (g.save.slots[sidx].shields_owned & SHIELD_DEKU_BIT) != 0u8 {
+        g.save.slots[sidx].shields_owned &= SHIELD_DEKU_BIT ^ 0xFFu8
+        g.save.slots[sidx].equipped_gear[1u64] = 0u8
+        mask |= SHIELD_DEKU_BIT
+        g.combat.stolen_shield_bit = SHIELD_DEKU_BIT
+    } else if eq_sh == 2u8 && (g.save.slots[sidx].shields_owned & SHIELD_HYLIAN_BIT) != 0u8 {
+        g.save.slots[sidx].shields_owned &= SHIELD_HYLIAN_BIT ^ 0xFFu8
+        g.save.slots[sidx].equipped_gear[1u64] = 0u8
+        mask |= SHIELD_HYLIAN_BIT
+        g.combat.stolen_shield_bit = SHIELD_HYLIAN_BIT
+    }
+    // Steal Goron (2) or Zora (3) Tunic — NEVER Kokiri Tunic (1)!
+    let eq_tu = g.save.slots[sidx].equipped_gear[2u64]
+    if eq_tu == 2u8 && (g.save.slots[sidx].tunics_owned & TUNIC_GORON_BIT) != 0u8 {
+        g.save.slots[sidx].tunics_owned &= TUNIC_GORON_BIT ^ 0xFFu8
+        g.save.slots[sidx].equipped_gear[2u64] = 1u8
+        mask |= TUNIC_GORON_BIT << 3u8
+        g.combat.stolen_tunic_bit = TUNIC_GORON_BIT
+    } else if eq_tu == 3u8 && (g.save.slots[sidx].tunics_owned & TUNIC_ZORA_BIT) != 0u8 {
+        g.save.slots[sidx].tunics_owned &= TUNIC_ZORA_BIT ^ 0xFFu8
+        g.save.slots[sidx].equipped_gear[2u64] = 1u8
+        mask |= TUNIC_ZORA_BIT << 3u8
+        g.combat.stolen_tunic_bit = TUNIC_ZORA_BIT
+    }
+    g.enemies[e_idx].stolen_mask = mask
+    g.combat.stolen_enemy_idx = e_idx.to_u8()
+    g.combat.like_like_swallow_timer = 45u16
+    let _ = player_apply_damage(mut g, 4u16, false)
+    world_mark_progress_dirty(mut g)
+    audio_trigger_sfx(mut g.audio, 190.0f32, 3600u32, 0.22f32)
+    true
+}
+
+// ============================================================================
+// PER-FRAME BESTIARY AI, DYNAMIC STALCHILD/BIG POE SPAWNS & TARGET SYNC
+// ============================================================================
+
+priv fn enemies_count_kind(g: GameState, kind: u8) -> u32 {
+    let c: u32 = 0u32
+    let i: u64 = 0u64
+    while i < g.enemies.len() {
+        if g.enemies[i].active && g.enemies[i].kind == kind {
+            c += 1u32
+        }
+        i += 1u64
+    }
+    c
+}
+
+pub fn enemies_step_frame(mut g: GameState) {
+    let sidx = g.active_slot.to_u64()
+    let is_night = sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].is_night != 0u8
+    let is_adult = sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].era == ERA_ADULT
+
+    // 1. Dynamic Child Hyrule Field Night Off-Path Stalchild Spawning (vanishes at dawn!)
+    if g.zone_id == ZONE_HYRULE_FIELD {
+        if g.world.stalchild_spawn_active {
+            if (g.frame_count % 90u64) == 0u64 && enemies_count_kind(g, ENEMY_STALCHILD) < 2u32 {
+                let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+                let spos = Vec3.new(
+                    std.f32.clamp(g.player.pos.x + sy * 6.5f32, g.world.min_x + 2.0f32, g.world.max_x - 2.0f32),
+                    g.player.pos.y,
+                    std.f32.clamp(g.player.pos.z - cy * 6.5f32, g.world.min_z + 2.0f32, g.world.max_z - 2.0f32)
+                )
+                let _ = enemies_spawn_actor(mut g, ENEMY_STALCHILD, MBOSS_NONE, spos, 0xFFu8)
+            }
+        } else if !is_night {
+            // Despawn Stalchildren at dawn!
+            let k: u64 = 0u64
+            while k < g.enemies.len() {
+                if g.enemies[k].active && g.enemies[k].kind == ENEMY_STALCHILD {
+                    g.enemies[k].active = false
+                    let ti = g.enemies[k].target_idx.to_u64()
+                    if ti < g.targets.len() { g.targets[ti].active = false }
+                }
+                k += 1u64
+            }
+        }
+        // Adult Hyrule Field Big Poe (spawns ONLY when mounted on Epona!)
+        if is_adult && g.player.on_epona && enemies_count_kind(g, ENEMY_BIG_POE) == 0u32 && (g.frame_count % 60u64) == 0u64 {
+            let bpos = Vec3.new(g.player.pos.x + 8.0f32, g.player.pos.y, g.player.pos.z - 8.0f32)
+            let _ = enemies_spawn_actor(mut g, ENEMY_BIG_POE, MBOSS_NONE, bpos, 0xFFu8)
+        }
+    }
+
+    // 2. Step each active enemy actor
+    let i: u64 = 0u64
+    let n = g.enemies.len()
+    while i < n {
+        if g.enemies[i].active {
+            let e = g.enemies[i]
+            if e.hurt_timer > 0u8 {
+                g.enemies[i].hurt_timer -= 1u8
+            }
+
+            // Stalfos downed partner resurrection countdown (900f -> reassembles at full HP!)
+            if e.ai_state == EAI_DOWNED_REVIVE {
+                if e.revive_timer > 0u16 {
+                    g.enemies[i].revive_timer -= 1u16
+                }
+                if g.enemies[i].revive_timer == 0u16 {
+                    g.enemies[i].hp = e.max_hp
+                    g.enemies[i].ai_state = EAI_CHASE
+                    audio_trigger_sfx(mut g.audio, 320.0f32, 3200u32, 0.18f32)
+                }
+                i += 1u64
+                continue
+            }
+
+            // Mini-Floormaster regrows into full Floormaster if not killed within 600f!
+            if e.kind == ENEMY_MINI_FLOORMASTER && e.revive_timer > 0u16 {
+                g.enemies[i].revive_timer -= 1u16
+                if g.enemies[i].revive_timer == 0u16 {
+                    g.enemies[i].kind = ENEMY_FLOORMASTER
+                    g.enemies[i].hp = 6u16
+                    g.enemies[i].max_hp = 6u16
+                }
+            }
+
+            // Stunned / Sun's Song frozen / Mourning skip movement
+            if e.ai_state == EAI_STUNNED {
+                if e.stun_timer > 0u16 {
+                    g.enemies[i].stun_timer -= 1u16
+                }
+                if g.enemies[i].stun_timer == 0u16 {
+                    g.enemies[i].ai_state = EAI_PATROL
+                    g.enemies[i].flags &= EFLAG_ICE_FROZEN ^ 0xFFu8
+                }
+            } else if e.ai_state == EAI_MOURNING {
+                if e.state_timer > 0u16 {
+                    g.enemies[i].state_timer -= 1u16
+                } else {
+                    g.enemies[i].ai_state = EAI_PATROL
+                }
+            } else {
+                // Poe vanishes when Z-targeted!
+                if e.kind == ENEMY_POE {
+                    let z_on_me = g.cam.z_locked && e.target_idx == g.cam.z_target_idx
+                    if z_on_me {
+                        g.enemies[i].flags |= EFLAG_INVISIBLE_Z
+                    } else {
+                        g.enemies[i].flags &= EFLAG_INVISIBLE_Z ^ 0xFFu8
+                    }
+                }
+
+                // Dead Hand emerges when Link enters grab range!
+                let dx = g.player.pos.x - e.pos.x
+                let dz = g.player.pos.z - e.pos.z
+                let d2 = dx * dx + dz * dz
+
+                if e.kind == ENEMY_DEAD_HAND && e.ai_state == EAI_BURROWED && d2 <= 12.25f32 {
+                    g.enemies[i].ai_state = EAI_CHASE
+                    g.enemies[i].state_timer = 180u16
+                }
+
+                // Aggro leash: only chase within 6.5m (keeps all zone entrance idle spawn tests 100% undisturbed!)
+                let aggro_r2 = if e.miniboss_id != MBOSS_NONE { 100.0f32 } else { 42.25f32 }
+                if d2 <= aggro_r2 && d2 > 1.21f32 && e.ai_state != EAI_DORMANT && e.ai_state != EAI_BURROWED && e.kind != ENEMY_BEAMOS && e.kind != ENEMY_OCTOROK && e.kind != ENEMY_DEKU_SCRUB {
+                    let dist = std.f32.sqrt(d2)
+                    let base_spd = if e.kind == ENEMY_IRON_KNUCKLE {
+                        if (e.flags & EFLAG_ARMOR_BROKEN) != 0u8 { 3.2f32 } else { 1.4f32 }
+                    } else if e.kind == ENEMY_REDEAD || e.kind == ENEMY_GIBDO {
+                        1.1f32
+                    } else if e.kind == ENEMY_FLARE_DANCER && e.ai_state == EAI_EXPOSED_CORE {
+                        -3.6f32 // Core flees away!
+                    } else {
+                        2.3f32
+                    }
+                    let nx = std.f32.clamp(e.pos.x + (dx / dist) * base_spd * DT_SEC, g.world.min_x + 0.8f32, g.world.max_x - 0.8f32)
+                    let nz = std.f32.clamp(e.pos.z + (dz / dist) * base_spd * DT_SEC, g.world.min_z + 0.8f32, g.world.max_z - 0.8f32)
+                    g.enemies[i].pos.x = nx
+                    g.enemies[i].pos.z = nz
+                    g.enemies[i].yaw = std.f32.atan2(dx, -dz)
+                }
+
+                // Periodic Ranged / Contact Attacks
+                if g.enemies[i].state_timer > 0u16 {
+                    g.enemies[i].state_timer -= 1u16
+                } else if d2 <= 25.0f32 {
+                    if e.kind == ENEMY_OCTOROK || e.kind == ENEMY_DEKU_SCRUB {
+                        let dist = std.f32.max(0.5f32, std.f32.sqrt(d2))
+                        let pk = if e.kind == ENEMY_OCTOROK { PROJ_ENEMY_ROCK } else { PROJ_ENEMY_NUT }
+                        let _ = combat_spawn_projectile(
+                            mut g, pk, PROJ_OWNER_ENEMY,
+                            Vec3.new(e.pos.x, e.pos.y + 0.8f32, e.pos.z),
+                            Vec3.new((dx / dist) * 11.0f32, 0.0f32, (dz / dist) * 11.0f32),
+                            e.dmg_sixteenths, ELEM_PHYS, 160u16
+                        )
+                        g.enemies[i].state_timer = 110u16
+                    } else if d2 <= 2.25f32 && e.ai_state != EAI_DORMANT && e.ai_state != EAI_BURROWED {
+                        if e.kind == ENEMY_LIKE_LIKE {
+                            let _ = enemies_like_like_swallow(mut g, i)
+                        } else if e.kind == ENEMY_WALLMASTER && ZoneId.from_u16(g.zone_id).is_dungeon() {
+                            // Wallmaster grab warps Link back to dungeon room 0!
+                            let _ = dungeon_transition_room(mut g, 0u8, 0.0f32, 4.0f32)
+                            return
+                        } else {
+                            let unblockable = e.kind == ENEMY_IRON_KNUCKLE || e.kind == ENEMY_REDEAD || e.kind == ENEMY_GIBDO
+                            let elem = if (e.flags & EFLAG_FIRE_LIT) != 0u8 {
+                                ELEM_FIRE
+                            } else if (e.flags & EFLAG_ICE_FROZEN) != 0u8 {
+                                ELEM_ICE
+                            } else {
+                                ELEM_PHYS
+                            }
+                            let sh = combat_try_shield_block(mut g, PROJ_NONE, elem, unblockable, e.pos)
+                            if sh == 0u8 || sh == 3u8 {
+                                let _ = player_apply_damage(mut g, e.dmg_sixteenths.to_u16(), false)
+                                if e.kind == ENEMY_ICE_KEESE || e.kind == ENEMY_FREEZARD {
+                                    combat_apply_freeze(mut g, 48u16)
+                                } else if e.kind == ENEMY_BUBBLE {
+                                    g.combat.sword_disabled_timer = 90u8
+                                }
+                            }
+                        }
+                        g.enemies[i].state_timer = if e.kind == ENEMY_IRON_KNUCKLE && (e.flags & EFLAG_ARMOR_BROKEN) != 0u8 { 45u16 } else { 90u16 }
+                    }
+                }
+            }
+
+            // Sync Yellow Navi TargetProp position & HP
+            let ti = g.enemies[i].target_idx.to_u64()
+            if ti < g.targets.len() {
+                g.targets[ti].pos = g.enemies[i].pos
+                g.targets[ti].hp = g.enemies[i].hp
+                g.targets[ti].active = g.enemies[i].active && g.enemies[i].ai_state != EAI_DOWNED_REVIVE
+            }
+        }
+        i += 1u64
+    }
+}

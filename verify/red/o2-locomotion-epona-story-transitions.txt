@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o2-locomotion-epona-story-transitions
+# Defect: Omit setting epona_unlocked = 1u8 when leaping Lon Lon Ranch outer wall fence in player.blood
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o2_trans_") || { echo "FAIL o2-locomotion-epona-story-transitions check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o2_trans_epona_summon_carrots_fatigue_chasm_jump_and_bow (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o2_trans_epona_summon_carrots_fatigue_chasm_jump_and_bow (ocarina_core/tests/world_player_tests.blood:797)
+0 != 1
+
+  rerun: blood test ocarina.core.o2_trans_epona_summon_carrots_fatigue_chasm_jump_and_bow --engine native
+listed=0 picked=5 executed=5 passed=4 failed=1 skipped=0 refused=0
+FAIL o2-locomotion-epona-story-transitions check_failed

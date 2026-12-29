@@ -1,0 +1,973 @@
+namespace ocarina.core
+
+// Clean-Room .rodata Tables for All 12 N64 OoT Dungeons, Mini-Dungeons, Temples,
+// Ganon's Castle / Tower / Ruins & Verified Glitchless Solvability DAG
+// All @derive(Copy) spec structs <= 32 B; zero stack copies; zero Unsafe.
+
+// 28 B Per-Dungeon Header (index 0..11 corresponds to ZoneId 21..=32)
+@derive(Copy)
+pub struct DungeonMeta {
+    pub floor_rgba: u32,
+    pub wall_rgba: u32,
+    pub accent_rgba: u32,
+    pub zone_id: u16,
+    pub room_count: u8,
+    pub parent_zone: u8,
+    pub parent_entrance: u8,
+    pub total_small_keys: u8,
+    pub min_small_keys: u8,
+    pub small_key_doors: u8,
+    pub has_boss_key: bool,
+    pub has_map: bool,
+    pub has_compass: bool,
+    pub floor_pat: u8,
+    pub wall_pat: u8,
+    pub boss_id: u8,
+    pub goal_room: u8,
+    pub reward_kind: u8,
+}
+
+// 24 B Per-Room Parametric Layout Descriptor
+@derive(Copy)
+pub struct DungeonRoomSpec {
+    pub room_flags: u16,
+    pub half_x_dm: i16,
+    pub half_z_dm: i16,
+    pub spawn_x_dm: i16,
+    pub spawn_y_dm: i16,
+    pub spawn_z_dm: i16,
+    pub dungeon_idx: u8,
+    pub room_id: u8,
+    pub floor_num: i8,
+    pub enemy_count: u8,
+    pub miniboss_id: u8,
+    pub boss_id: u8,
+    pub water_y_dm: i8,
+    pub pad: u8,
+}
+
+// 16 B Directed Room-to-Room Door Descriptor
+@derive(Copy)
+pub struct DungeonDoorSpec {
+    pub dungeon_idx: u8,
+    pub src_room: u8,
+    pub dst_room: u8,
+    pub wall_side: u8,
+    pub door_kind: u8,
+    pub door_bit: u8,
+    pub param: u8,
+    pub req_item: u8,
+    pub dst_x_dm: i16,
+    pub dst_z_dm: i16,
+    pub pad0: u16,
+    pub pad1: u16,
+}
+
+// 16 B Dungeon Chest Descriptor
+@derive(Copy)
+pub struct DungeonChestSpec {
+    pub x_dm: i16,
+    pub y_dm: i16,
+    pub z_dm: i16,
+    pub dungeon_idx: u8,
+    pub room_id: u8,
+    pub chest_bit: u8,
+    pub reward_kind: u8,
+    pub reward_param: u8,
+    pub cond_kind: u8,
+    pub cond_param: u8,
+    pub pad0: u8,
+    pub pad1: u16,
+}
+
+// 16 B Dungeon Switch / Puzzle / Boss Trigger Descriptor
+@derive(Copy)
+pub struct DungeonSwitchSpec {
+    pub x_dm: i16,
+    pub y_dm: i16,
+    pub z_dm: i16,
+    pub dungeon_idx: u8,
+    pub room_id: u8,
+    pub switch_bit: u8,
+    pub switch_kind: u8,
+    pub param: u8,
+    pub req_item: u8,
+    pub pad0: u8,
+    pub pad1: u16,
+}
+
+// 20 B Dungeon Persistent Push-Block Descriptor
+@derive(Copy)
+pub struct DungeonBlockSpec {
+    pub cx_dm: i16,
+    pub by_dm: i16,
+    pub cz_dm: i16,
+    pub rail_min_dm: i16,
+    pub rail_max_dm: i16,
+    pub dungeon_idx: u8,
+    pub room_id: u8,
+    pub axis: u8,
+    pub strength_req: u8,
+    pub switch_bit: u8,
+    pub special_bit: u8,
+    pub pad: u32,
+}
+
+// 24 B Formal Glitchless Progression DAG Rule (req_all AND (req_any == 0 || any bit in req_any))
+@derive(Copy)
+pub struct DagRuleSpec {
+    pub req_all: u64,
+    pub req_any: u64,
+    pub grant_bit: u8,
+    pub zone_id: u8,
+    pub optional_flag: u8,
+    pub pad0: u8,
+    pub pad1: u32,
+}
+
+// ============================================================================
+// 1. ALL 12 DUNGEON HEADERS (Canonical N64 Normal Quest Rules & Key Budgets)
+// ============================================================================
+
+pub const DUNGEON_META: [DungeonMeta; 12] = [
+    // 0 (Zone 21): Inside the Great Deku Tree (Child, 0 keys)
+    DungeonMeta {
+        floor_rgba: 0xFF3E_5C3Cu32, wall_rgba: 0xFF2A_4632u32, accent_rgba: 0xFF4C_9A58u32,
+        zone_id: ZONE_DEKU_TREE, room_count: 7u8, parent_zone: 0u8, parent_entrance: 3u8,
+        total_small_keys: 0u8, min_small_keys: 0u8, small_key_doors: 0u8,
+        has_boss_key: false, has_map: true, has_compass: true,
+        floor_pat: PAT_WOOD, wall_pat: PAT_WOOD, boss_id: BOSS_GOHMA, goal_room: 6u8, reward_kind: 1u8,
+    },
+    // 1 (Zone 22): Dodongo's Cavern (Child, 0 keys)
+    DungeonMeta {
+        floor_rgba: 0xFF38_4E7Au32, wall_rgba: 0xFF28_3C6Au32, accent_rgba: 0xFF36_6CE4u32,
+        zone_id: ZONE_DODONGOS_CAVERN, room_count: 7u8, parent_zone: 10u8, parent_entrance: 2u8,
+        total_small_keys: 0u8, min_small_keys: 0u8, small_key_doors: 0u8,
+        has_boss_key: false, has_map: true, has_compass: true,
+        floor_pat: PAT_STONE, wall_pat: PAT_BRICK, boss_id: BOSS_KING_DODONGO, goal_room: 6u8, reward_kind: 2u8,
+    },
+    // 2 (Zone 23): Inside Jabu-Jabu's Belly (Child, 0 keys)
+    DungeonMeta {
+        floor_rgba: 0xFF68_54A8u32, wall_rgba: 0xFF56_4294u32, accent_rgba: 0xFFE6_A460u32,
+        zone_id: ZONE_JABU_JABUS_BELLY, room_count: 7u8, parent_zone: 15u8, parent_entrance: 1u8,
+        total_small_keys: 0u8, min_small_keys: 0u8, small_key_doors: 0u8,
+        has_boss_key: false, has_map: true, has_compass: true,
+        floor_pat: PAT_SOLID, wall_pat: PAT_SOLID, boss_id: BOSS_BARINADE, goal_room: 6u8, reward_kind: 3u8,
+    },
+    // 3 (Zone 24): Ice Cavern (Adult Mini-Dungeon, 0 keys -> Iron Boots + Serenade)
+    DungeonMeta {
+        floor_rgba: 0xFFEC_D0A2u32, wall_rgba: 0xFFD8_B486u32, accent_rgba: 0xFFFF_D878u32,
+        zone_id: ZONE_ICE_CAVERN, room_count: 5u8, parent_zone: 15u8, parent_entrance: 2u8,
+        total_small_keys: 0u8, min_small_keys: 0u8, small_key_doors: 0u8,
+        has_boss_key: false, has_map: true, has_compass: true,
+        floor_pat: PAT_ICE, wall_pat: PAT_ICE, boss_id: BOSS_NONE, goal_room: 4u8, reward_kind: 4u8,
+    },
+    // 4 (Zone 25): Bottom of the Well (Child Mini-Dungeon, 3 optional keys / 0 required -> Lens of Truth)
+    DungeonMeta {
+        floor_rgba: 0xFF58_5A64u32, wall_rgba: 0xFF42_444Eu32, accent_rgba: 0xFFA4_76C8u32,
+        zone_id: ZONE_BOTTOM_OF_THE_WELL, room_count: 6u8, parent_zone: 8u8, parent_entrance: 3u8,
+        total_small_keys: 3u8, min_small_keys: 0u8, small_key_doors: 3u8,
+        has_boss_key: false, has_map: true, has_compass: true,
+        floor_pat: PAT_STONE, wall_pat: PAT_BRICK, boss_id: BOSS_NONE, goal_room: 3u8, reward_kind: 5u8,
+    },
+    // 5 (Zone 26): Forest Temple (Adult Temple 1, 5 Small Keys + Boss Key -> Fairy Bow + Forest Medallion)
+    DungeonMeta {
+        floor_rgba: 0xFF4E_7254u32, wall_rgba: 0xFF42_5A48u32, accent_rgba: 0xFF56_BC68u32,
+        zone_id: ZONE_FOREST_TEMPLE, room_count: 10u8, parent_zone: 2u8, parent_entrance: 1u8,
+        total_small_keys: 5u8, min_small_keys: 5u8, small_key_doors: 5u8,
+        has_boss_key: true, has_map: true, has_compass: true,
+        floor_pat: PAT_STONE, wall_pat: PAT_BRICK, boss_id: BOSS_PHANTOM_GANON, goal_room: 9u8, reward_kind: 6u8,
+    },
+    // 6 (Zone 27): Fire Temple (Adult Temple 2, 8 Small Keys + Boss Key across 9 Gorons -> Megaton Hammer + Fire Medallion)
+    DungeonMeta {
+        floor_rgba: 0xFF32_467Cu32, wall_rgba: 0xFF2A_3668u32, accent_rgba: 0xFF38_6CECu32,
+        zone_id: ZONE_FIRE_TEMPLE, room_count: 10u8, parent_zone: 12u8, parent_entrance: 2u8,
+        total_small_keys: 8u8, min_small_keys: 6u8, small_key_doors: 8u8,
+        has_boss_key: true, has_map: true, has_compass: true,
+        floor_pat: PAT_BRICK, wall_pat: PAT_BRICK, boss_id: BOSS_VOLVAGIA, goal_room: 9u8, reward_kind: 7u8,
+    },
+    // 7 (Zone 28): Water Temple (Adult Temple 3, 6 N64 Keys Softlock-Free + 3 Water Levels -> Longshot + Water Medallion)
+    DungeonMeta {
+        floor_rgba: 0xFFAC_9264u32, wall_rgba: 0xFF94_7C52u32, accent_rgba: 0xFFE8_B448u32,
+        zone_id: ZONE_WATER_TEMPLE, room_count: 10u8, parent_zone: 16u8, parent_entrance: 2u8,
+        total_small_keys: 6u8, min_small_keys: 4u8, small_key_doors: 6u8,
+        has_boss_key: true, has_map: true, has_compass: true,
+        floor_pat: PAT_STONE, wall_pat: PAT_STONE, boss_id: BOSS_MORPHA, goal_room: 9u8, reward_kind: 8u8,
+    },
+    // 8 (Zone 29): Shadow Temple (Adult Temple 4, 5 Keys + Lens/Ferry -> Hover Boots + Shadow Medallion)
+    DungeonMeta {
+        floor_rgba: 0xFF4C_3848u32, wall_rgba: 0xFF3A_2A38u32, accent_rgba: 0xFFCC_64B8u32,
+        zone_id: ZONE_SHADOW_TEMPLE, room_count: 9u8, parent_zone: 9u8, parent_entrance: 1u8,
+        total_small_keys: 5u8, min_small_keys: 5u8, small_key_doors: 5u8,
+        has_boss_key: true, has_map: true, has_compass: true,
+        floor_pat: PAT_SHADOW, wall_pat: PAT_BRICK, boss_id: BOSS_BONGO_BONGO, goal_room: 8u8, reward_kind: 9u8,
+    },
+    // 9 (Zone 30): Spirit Temple (Dual-Era Child+Adult Temple 5, 5 Keys -> Silver Gauntlets + Mirror Shield + Spirit Medallion)
+    DungeonMeta {
+        floor_rgba: 0xFF66_94C4u32, wall_rgba: 0xFF56_7EA8u32, accent_rgba: 0xFF44_C4F0u32,
+        zone_id: ZONE_SPIRIT_TEMPLE, room_count: 10u8, parent_zone: 20u8, parent_entrance: 1u8,
+        total_small_keys: 5u8, min_small_keys: 5u8, small_key_doors: 5u8,
+        has_boss_key: true, has_map: true, has_compass: true,
+        floor_pat: PAT_SAND, wall_pat: PAT_BRICK, boss_id: BOSS_TWINROVA, goal_room: 9u8, reward_kind: 10u8,
+    },
+    // 10 (Zone 31): Gerudo's Training Ground (Optional Adult Mini-Dungeon, 9 Keys / 7 Min -> Ice Arrows)
+    DungeonMeta {
+        floor_rgba: 0xFF60_88B2u32, wall_rgba: 0xFF50_7296u32, accent_rgba: 0xFFFC_D468u32,
+        zone_id: ZONE_GERUDOS_TRAINING_GROUND, room_count: 14u8, parent_zone: 18u8, parent_entrance: 2u8,
+        total_small_keys: 9u8, min_small_keys: 7u8, small_key_doors: 9u8,
+        has_boss_key: false, has_map: false, has_compass: false,
+        floor_pat: PAT_STONE, wall_pat: PAT_BRICK, boss_id: BOSS_NONE, goal_room: 11u8, reward_kind: 11u8,
+    },
+    // 11 (Zone 32): Ganon's Castle + 6 Sage Trials + Tower + 3:00 Collapse + Ruins (2 Light Keys + Boss Key -> Victory)
+    DungeonMeta {
+        floor_rgba: 0xFF3C_2E48u32, wall_rgba: 0xFF2E_2038u32, accent_rgba: 0xFF44_3CE8u32,
+        zone_id: ZONE_GANONS_CASTLE, room_count: 13u8, parent_zone: 7u8, parent_entrance: 1u8,
+        total_small_keys: 2u8, min_small_keys: 2u8, small_key_doors: 2u8,
+        has_boss_key: true, has_map: false, has_compass: false,
+        floor_pat: PAT_CHECKER, wall_pat: PAT_BRICK, boss_id: BOSS_GANONDORF, goal_room: 10u8, reward_kind: 12u8,
+    },
+]
+
+// ============================================================================
+// 2. ALL 108 DUNGEON ROOMS ACROSS ALL 12 DUNGEONS
+// ============================================================================
+
+pub const DUNGEON_ROOMS: [DungeonRoomSpec; 108] = [
+    // --- Dungeon 0: Great Deku Tree (7 rooms: 0..=6) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 0u8, room_id: 0u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 0u8, room_id: 1u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 0u8, room_id: 2u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 0u8, room_id: 3u8, floor_num: 3i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 0u8, room_id: 4u8, floor_num: -1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 0u8, room_id: 5u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -6i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 100i16, half_z_dm: 100i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 0u8, room_id: 6u8, floor_num: -2i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_GOHMA, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 1: Dodongo's Cavern (7 rooms: 0..=6) ---
+    DungeonRoomSpec { room_flags: DROOM_LAVA, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 1u8, room_id: 0u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 1u8, room_id: 1u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 1u8, room_id: 2u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_LIZALFOS_1, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 1u8, room_id: 3u8, floor_num: 2i8, enemy_count: 2u8, miniboss_id: MBOSS_LIZALFOS_2, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 1u8, room_id: 4u8, floor_num: 2i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 1u8, room_id: 5u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM | DROOM_LAVA, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 1u8, room_id: 6u8, floor_num: -1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_KING_DODONGO, water_y_dm: -22i8, pad: 0u8 },
+
+    // --- Dungeon 2: Jabu-Jabu's Belly (7 rooms: 0..=6) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 2u8, room_id: 0u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 2u8, room_id: 1u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 2u8, room_id: 2u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 2u8, room_id: 3u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 2u8, room_id: 4u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_BIG_OCTO, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 2u8, room_id: 5u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 105i16, half_z_dm: 105i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 2u8, room_id: 6u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_BARINADE, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 3: Ice Cavern (5 rooms: 0..=4) ---
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 3u8, room_id: 0u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE, half_x_dm: 90i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 3u8, room_id: 1u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE, half_x_dm: 90i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 3u8, room_id: 2u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 3u8, room_id: 3u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 3u8, room_id: 4u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_WHITE_WOLFOS, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 4: Bottom of the Well (6 rooms: 0..=5) ---
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 4u8, room_id: 0u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN | DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 4u8, room_id: 1u8, floor_num: -1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -12i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 4u8, room_id: 2u8, floor_num: -3i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 4u8, room_id: 3u8, floor_num: -2i8, enemy_count: 1u8, miniboss_id: MBOSS_DEAD_HAND_WELL, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 4u8, room_id: 4u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 4u8, room_id: 5u8, floor_num: -2i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 5: Forest Temple (10 rooms: 0..=9) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 5u8, room_id: 0u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 105i16, half_z_dm: 105i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 5u8, room_id: 1u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_POE_MEG, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 2u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_STALFOS_1, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 3u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -14i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 100i16, half_z_dm: 100i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 5u8, room_id: 4u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_TWIST_W, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 5u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_POE_JOELLE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 6u8, floor_num: 2i8, enemy_count: 2u8, miniboss_id: MBOSS_STALFOS_2, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_TWIST_E, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 7u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_POE_BETH, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 5u8, room_id: 8u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_POE_AMY, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 5u8, room_id: 9u8, floor_num: -2i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_PHANTOM_GANON, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 6: Fire Temple (10 rooms: 0..=9) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 6u8, room_id: 0u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LAVA, half_x_dm: 105i16, half_z_dm: 105i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 6u8, room_id: 1u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -22i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 100i16, half_z_dm: 100i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 6u8, room_id: 2u8, floor_num: 2i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LAVA, half_x_dm: 100i16, half_z_dm: 100i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 6u8, room_id: 3u8, floor_num: 3i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 6u8, room_id: 4u8, floor_num: 3i8, enemy_count: 1u8, miniboss_id: MBOSS_FLARE_DANCER_1, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LAVA, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 6u8, room_id: 5u8, floor_num: 4i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -22i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_NO_FALL_DMG, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 6u8, room_id: 6u8, floor_num: 5i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_NO_FALL_DMG, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 6u8, room_id: 7u8, floor_num: 4i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 6u8, room_id: 8u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_FLARE_DANCER_2, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM | DROOM_LAVA, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 6u8, room_id: 9u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_VOLVAGIA, water_y_dm: -22i8, pad: 0u8 },
+
+    // --- Dungeon 7: Water Temple (10 rooms: 0..=9) ---
+    DungeonRoomSpec { room_flags: DROOM_WATER_DYNAMIC, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 7u8, room_id: 0u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_DYNAMIC, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 1u8, floor_num: 3i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 7u8, room_id: 2u8, floor_num: -1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_DYNAMIC, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 3u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 4u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -10i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_DYNAMIC, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 5u8, floor_num: 3i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 20i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 105i16, half_z_dm: 105i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 7u8, room_id: 6u8, floor_num: 3i8, enemy_count: 1u8, miniboss_id: MBOSS_DARK_LINK, boss_id: BOSS_NONE, water_y_dm: -2i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 100i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 7u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -6i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 7u8, room_id: 8u8, floor_num: -1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -8i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM | DROOM_WATER_STATIC, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 7u8, room_id: 9u8, floor_num: 3i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_MORPHA, water_y_dm: -4i8, pad: 0u8 },
+
+    // --- Dungeon 8: Shadow Temple (9 rooms: 0..=8) ---
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 8u8, room_id: 0u8, floor_num: -1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 8u8, room_id: 1u8, floor_num: -1i8, enemy_count: 1u8, miniboss_id: MBOSS_DEAD_HAND_SHADOW, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 8u8, room_id: 2u8, floor_num: -2i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 100i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 8u8, room_id: 3u8, floor_num: -2i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN | DROOM_WIND_FAN, half_x_dm: 100i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 8u8, room_id: 4u8, floor_num: -3i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 105i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 8u8, room_id: 5u8, floor_num: -3i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 8u8, room_id: 6u8, floor_num: -4i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 8u8, room_id: 7u8, floor_num: -4i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 8u8, room_id: 8u8, floor_num: -4i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_BONGO_BONGO, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 9: Spirit Temple (10 rooms: 0..=9, Dual-Era Child + Adult) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 9u8, room_id: 0u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 1u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_MIRROR_LIGHT, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 2u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 3u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_IRON_KNUCKLE_1, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 4u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_MIRROR_LIGHT, half_x_dm: 105i16, half_z_dm: 105i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 65i16, dungeon_idx: 9u8, room_id: 5u8, floor_num: 2i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 6u8, floor_num: 3i8, enemy_count: 1u8, miniboss_id: MBOSS_IRON_KNUCKLE_2, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_MIRROR_LIGHT, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 7u8, floor_num: 3i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 9u8, room_id: 8u8, floor_num: 4i8, enemy_count: 1u8, miniboss_id: MBOSS_IRON_KNUCKLE_3, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 9u8, room_id: 9u8, floor_num: 4i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_TWINROVA, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 10: Gerudo's Training Ground (14 rooms: 0..=13, 9 keys / 7 min -> Ice Arrows) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 10u8, room_id: 0u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 10u8, room_id: 1u8, floor_num: 1i8, enemy_count: 3u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LAVA | DROOM_WATER_STATIC, half_x_dm: 95i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 10u8, room_id: 2u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -14i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 10u8, room_id: 3u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 10u8, room_id: 4u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    // GTG Central Maze Locked Chain: R5..R10 (7 optimal doors -> R11 Ice Arrows) + R12..R13 (2 wrong-branch doors)
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 5u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 6u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 7u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 8u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 9u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 10u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 10u8, room_id: 11u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 12u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 75i16, half_z_dm: 75i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 45i16, dungeon_idx: 10u8, room_id: 13u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+
+    // --- Dungeon 11: Ganon's Castle + 6 Sage Trials + Tower + 3:00 Collapse + Ganon Ruins (13 rooms: 0..=12) ---
+    DungeonRoomSpec { room_flags: 0u16, half_x_dm: 80i16, half_z_dm: 80i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 40i16, dungeon_idx: 11u8, room_id: 0u8, floor_num: 1i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_WIND_FAN | DROOM_REFILL_POTS, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 1u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_SLIPPERY_ICE | DROOM_REFILL_POTS, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 2u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN | DROOM_REFILL_POTS, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 3u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LAVA | DROOM_REFILL_POTS, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 4u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: -22i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 5u8, floor_num: 1i8, enemy_count: 2u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_MIRROR_LIGHT | DROOM_REFILL_POTS, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 6u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_REFILL_POTS, half_x_dm: 100i16, half_z_dm: 100i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 11u8, room_id: 7u8, floor_num: 3i8, enemy_count: 2u8, miniboss_id: MBOSS_TOWER_KNUCKLES, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM | DROOM_REFILL_POTS, half_x_dm: 110i16, half_z_dm: 110i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 70i16, dungeon_idx: 11u8, room_id: 8u8, floor_num: 6i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_GANONDORF, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_COLLAPSE_ROOM, half_x_dm: 95i16, half_z_dm: 95i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 60i16, dungeon_idx: 11u8, room_id: 9u8, floor_num: 4i8, enemy_count: 2u8, miniboss_id: MBOSS_COLLAPSE_STALFOS, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_BOSS_ROOM, half_x_dm: 115i16, half_z_dm: 115i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 75i16, dungeon_idx: 11u8, room_id: 10u8, floor_num: 0i8, enemy_count: 0u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_GANON, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN, half_x_dm: 85i16, half_z_dm: 85i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 50i16, dungeon_idx: 11u8, room_id: 11u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+    DungeonRoomSpec { room_flags: DROOM_LENS_HIDDEN | DROOM_REFILL_POTS, half_x_dm: 90i16, half_z_dm: 90i16, spawn_x_dm: 0i16, spawn_y_dm: 0i16, spawn_z_dm: 55i16, dungeon_idx: 11u8, room_id: 12u8, floor_num: 1i8, enemy_count: 1u8, miniboss_id: MBOSS_NONE, boss_id: BOSS_NONE, water_y_dm: 0i8, pad: 0u8 },
+]
+
+// ============================================================================
+// 3. ALL DIRECTED ROOM-TO-ROOM DOORS ACROSS ALL 12 DUNGEONS
+// ============================================================================
+
+pub const DUNGEON_DOORS: [DungeonDoorSpec; 211] = [
+    // --- D0: Great Deku Tree (0 Small Keys) ---
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 0u8, dst_room: 4u8, wall_side: WALL_CENTER, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DEKU_SPEC_WEB_1F, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 1u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 3u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_CENTER, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DEKU_SPEC_WEB_1F, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DEKU_SPEC_WEB_B1, req_item: DREQ_SLINGSHOT, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DEKU_SPEC_WEB_FLOOR, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 0u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D1: Dodongo's Cavern (0 Small Keys) ---
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 0u8, dst_room: 2u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 0u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DODONGO_SPEC_EYE_L | DODONGO_SPEC_EYE_R, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 1u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: DODONGO_SPEC_STAIRS, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 2u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 2u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_BARRED, door_bit: 0u8, param: MBOSS_LIZALFOS_1, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 3u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_EAST, door_kind: DOOR_BARRED, door_bit: 0u8, param: MBOSS_LIZALFOS_2, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 4u8, dst_room: 3u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SWITCH, door_bit: 0u8, param: 2u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 5u8, dst_room: 0u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 1u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D2: Jabu-Jabu's Belly (0 Small Keys) ---
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_SWITCH, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_CENTER, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 2u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: JABU_SPEC_RUTO_SWITCH, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 3u8, dst_room: 2u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: JABU_SPEC_TENT_RED | JABU_SPEC_TENT_BLUE | JABU_SPEC_TENT_GREEN, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 4u8, dst_room: 3u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_BARRED, door_bit: 0u8, param: MBOSS_BIG_OCTO, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SWITCH, door_bit: 0u8, param: 5u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 2u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D3: Ice Cavern (0 Small Keys) ---
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: ICE_SPEC_RUPEES_1, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 2u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: ICE_SPEC_RED_ICE, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 3u8, dst_room: 2u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: ICE_SPEC_BLOCK_PUZZLE, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 4u8, dst_room: 3u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 3u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D4: Bottom of the Well (0 required / 3 optional Small Keys) ---
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_CENTER, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 1u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: WELL_SPEC_DRAINED, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 1u8, dst_room: 5u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 1u8, dst_room: 4u8, wall_side: WALL_EAST, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_SWITCH, door_bit: 0u8, param: 1u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 3u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 4u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 5u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 4u8, src_room: 5u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D5: Forest Temple (5 Small Keys: D0..D4 + Boss Key Door) ---
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 1u8, dst_room: 3u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 1u8, dst_room: 4u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 1u8, dst_room: 9u8, wall_side: WALL_CENTER, door_kind: DOOR_BOSS_KEY, door_bit: 6u8, param: FOREST_SPEC_POE_MEG, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 3u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 4u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_EAST, door_kind: DOOR_ITEM_GATE, door_bit: 0u8, param: 0u8, req_item: DREQ_FAIRY_BOW, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 7u8, dst_room: 6u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 7u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 8u8, dst_room: 7u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 8u8, dst_room: 5u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 9u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 5u8, src_room: 9u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D6: Fire Temple (8 Small Keys: D0..D7 + Boss Key Door) ---
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 0u8, dst_room: 8u8, wall_side: WALL_EAST, door_kind: DOOR_SMALL_KEY, door_bit: 7u8, param: 0u8, req_item: DREQ_HAMMER, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 2u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 2u8, dst_room: 4u8, wall_side: WALL_EAST, door_kind: DOOR_SMALL_KEY, door_bit: 5u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 3u8, dst_room: 2u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 4u8, dst_room: 3u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 5u8, dst_room: 7u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 6u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_CENTER, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: FIRE_SPEC_PILLAR_DROPPED, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 7u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 8u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 8u8, dst_room: 9u8, wall_side: WALL_NORTH, door_kind: DOOR_BOSS_KEY, door_bit: 9u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 9u8, dst_room: 8u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 6u8, src_room: 9u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D7: Water Temple (6 N64 Keys: D0..D5, 100% Softlock-Free + Boss Key Door) ---
+    // R0 Hub connects to: R1 (E Ruto/Low), R2 (SE Cracked), R3 (Center Pillar D0), R4 (N Dragon), R5 (W Lift D1), R6 (NW Dark Link D2), R8 (SW Boulder D3), R9 (NE Morpha Boss Key)
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 2u8, wall_side: WALL_SE, door_kind: DOOR_WATER_GATED, door_bit: 0u8, param: WATER_LEVEL_LOW, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 3u8, wall_side: WALL_CENTER, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: WATER_LEVEL_LOW, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_WATER_GATED, door_bit: 0u8, param: WATER_LEVEL_LOW, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 5u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: WATER_LEVEL_MID, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 6u8, wall_side: WALL_NW, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: WATER_LEVEL_HIGH, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 8u8, wall_side: WALL_SW, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: WATER_LEVEL_LOW, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 0u8, dst_room: 9u8, wall_side: WALL_NE, door_kind: DOOR_BOSS_KEY, door_bit: 8u8, param: WATER_LEVEL_HIGH, req_item: DREQ_LONGSHOT, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 2u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 3u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 5u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: WATER_SPEC_SOT_RIVER, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 7u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 7u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 5u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 8u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 9u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 7u8, src_room: 9u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D8: Shadow Temple (5 Small Keys: D0..D4 + Boss Key Door) ---
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: SHADOW_SPEC_DINS_ENTRY, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: SHADOW_SPEC_SPINNER, req_item: DREQ_HOVER_BOOTS, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 2u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 3u8, dst_room: 2u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 3u8, dst_room: 4u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 4u8, dst_room: 3u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: SHADOW_SPEC_FERRY, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 7u8, dst_room: 6u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 7u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_BOSS_KEY, door_bit: 7u8, param: SHADOW_SPEC_BRIDGE, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 8u8, dst_room: 7u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 8u8, src_room: 8u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D9: Spirit Temple (Dual-Era Child + Adult, 5 Small Keys: D0..D4 + Boss Key Door) ---
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_WEST, door_kind: DOOR_ERA_GATE, door_bit: 0u8, param: ERA_CHILD, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 0u8, dst_room: 4u8, wall_side: WALL_EAST, door_kind: DOOR_ERA_GATE, door_bit: 0u8, param: ERA_ADULT, req_item: DREQ_SILVER_GAUNTLETS, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 1u8, dst_room: 2u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 2u8, dst_room: 1u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 2u8, dst_room: 3u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 3u8, dst_room: 2u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 4u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 5u8, dst_room: 4u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_EAST, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 5u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_LIGHT_MIRROR, door_bit: 0u8, param: SPIRIT_SPEC_FACE_MELTED, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_MIRROR_SHIELD, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 7u8, dst_room: 6u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 7u8, dst_room: 5u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 8u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 60i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 8u8, dst_room: 9u8, wall_side: WALL_NORTH, door_kind: DOOR_BOSS_KEY, door_bit: 8u8, param: SPIRIT_SPEC_NABOORU, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 9u8, dst_room: 8u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 9u8, src_room: 9u8, dst_room: 0u8, wall_side: WALL_NORTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D10: Gerudo's Training Ground (9 Keys total: 7 optimal D0..D6 -> R11 Ice Arrows + 2 wrong-branch D7..D8 -> R13) ---
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 0u8, dst_room: 2u8, wall_side: WALL_EAST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 0u8, dst_room: 3u8, wall_side: WALL_NW, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 0u8, dst_room: 4u8, wall_side: WALL_NE, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 0u8, dst_room: 5u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 2u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 3u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    // GTG Central Maze Optimal Chain (D1..D6) + Wrong Branch (D7..D8)
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 5u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 5u8, dst_room: 6u8, wall_side: WALL_WEST, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 5u8, dst_room: 12u8, wall_side: WALL_EAST, door_kind: DOOR_SMALL_KEY, door_bit: 7u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 6u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 6u8, dst_room: 7u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 2u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 7u8, dst_room: 6u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 7u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 3u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 8u8, dst_room: 7u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 8u8, dst_room: 9u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 4u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 9u8, dst_room: 8u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 9u8, dst_room: 10u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 5u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 10u8, dst_room: 9u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 10u8, dst_room: 11u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 6u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 11u8, dst_room: 10u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 12u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 12u8, dst_room: 13u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 8u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 10u8, src_room: 13u8, dst_room: 12u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 40i16, pad0: 0u16, pad1: 0u16 },
+
+    // --- D11: Ganon's Castle (6 Sage Trials + 2 Light Keys + Tower + 3:00 Collapse + Ganon Ruins) ---
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 1u8, wall_side: WALL_NW, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 2u8, wall_side: WALL_WEST, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 3u8, wall_side: WALL_SW, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 4u8, wall_side: WALL_NE, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 5u8, wall_side: WALL_EAST, door_kind: DOOR_ITEM_GATE, door_bit: 0u8, param: 0u8, req_item: DREQ_GOLDEN_GAUNTLETS, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 6u8, wall_side: WALL_SE, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 0u8, dst_room: 7u8, wall_side: WALL_NORTH, door_kind: DOOR_SAGE_BARRIER, door_bit: 0u8, param: GANON_BARRIERS_ALL, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 1u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 2u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 3u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 4u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 5u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 5u8, dst_room: 11u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 45i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 11u8, dst_room: 5u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 11u8, dst_room: 12u8, wall_side: WALL_NORTH, door_kind: DOOR_SMALL_KEY, door_bit: 1u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 50i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 12u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 6u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 7u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 7u8, dst_room: 8u8, wall_side: WALL_NORTH, door_kind: DOOR_BOSS_KEY, door_bit: 5u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 65i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 8u8, dst_room: 7u8, wall_side: WALL_SOUTH, door_kind: DOOR_OPEN, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 8u8, dst_room: 9u8, wall_side: WALL_NORTH, door_kind: DOOR_SPECIAL_MASK, door_bit: 0u8, param: GANON_SPEC_GANONDORF_DOWN, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 55i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 9u8, dst_room: 10u8, wall_side: WALL_NORTH, door_kind: DOOR_COLLAPSE_EXIT, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 70i16, pad0: 0u16, pad1: 0u16 },
+    DungeonDoorSpec { dungeon_idx: 11u8, src_room: 10u8, dst_room: 0u8, wall_side: WALL_SOUTH, door_kind: DOOR_EXIT_OVERWORLD, door_bit: 0u8, param: 0u8, req_item: DREQ_NONE, dst_x_dm: 0i16, dst_z_dm: 35i16, pad0: 0u16, pad1: 0u16 },
+]
+
+// ============================================================================
+// 4. ALL DUNGEON CHESTS (Maps, Compasses, Dungeon Items, Boss Keys & Small Keys)
+// ============================================================================
+
+pub const DUNGEON_CHESTS: [DungeonChestSpec; 77] = [
+    // D0: Great Deku Tree (Map, Slingshot, Compass)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 0u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 0u8, room_id: 2u8, chest_bit: 1u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_SLINGSHOT, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 0u8, room_id: 3u8, chest_bit: 2u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D1: Dodongo's Cavern (Map, Compass, Bomb Bag)
+    DungeonChestSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 1u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 1u8, room_id: 2u8, chest_bit: 1u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 1u8, room_id: 4u8, chest_bit: 2u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_BOMB_BAG, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D2: Jabu-Jabu's Belly (Boomerang, Map, Compass)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 2u8, room_id: 3u8, chest_bit: 0u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_BOOMERANG, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 2u8, room_id: 3u8, chest_bit: 1u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_SPECIAL, cond_param: JABU_SPEC_TENT_RED, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 2u8, room_id: 3u8, chest_bit: 2u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D3: Ice Cavern (Map, Compass, Iron Boots + Serenade of Water)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 3u8, room_id: 2u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 3u8, room_id: 3u8, chest_bit: 1u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 3u8, room_id: 4u8, chest_bit: 2u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_IRON_BOOTS, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_WHITE_WOLFOS, pad0: 0u8, pad1: 0u16 },
+
+    // D4: Bottom of the Well (Map, Compass, Lens of Truth [0 keys!], + 3 optional Small Keys)
+    DungeonChestSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 4u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 40i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 4u8, room_id: 1u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 4u8, room_id: 2u8, chest_bit: 2u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 4u8, room_id: 3u8, chest_bit: 3u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_LENS_OF_TRUTH, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_DEAD_HAND_WELL, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 4u8, room_id: 4u8, chest_bit: 4u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 4u8, room_id: 5u8, chest_bit: 5u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D5: Forest Temple (5 Small Keys, Boss Key, Map, Compass, Fairy Bow)
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 5u8, room_id: 0u8, chest_bit: 0u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 5u8, room_id: 2u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_STALFOS_1, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 5u8, room_id: 2u8, chest_bit: 2u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 5u8, room_id: 3u8, chest_bit: 3u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_SPECIAL, cond_param: FOREST_SPEC_WELL_DRAINED, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 5u8, room_id: 3u8, chest_bit: 4u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 5u8, room_id: 5u8, chest_bit: 5u8, reward_kind: DREWARD_BOSS_KEY, reward_param: 0u8, cond_kind: DCOND_SPECIAL, cond_param: FOREST_SPEC_TWIST_W, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 5u8, room_id: 6u8, chest_bit: 6u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_FAIRY_BOW, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_STALFOS_2, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 5u8, room_id: 7u8, chest_bit: 7u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 3u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 5u8, room_id: 8u8, chest_bit: 8u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 4u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D6: Fire Temple (Map, Compass, Megaton Hammer; all 8 Small Keys + Boss Key come from 9 Caged Gorons!)
+    DungeonChestSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 6u8, room_id: 2u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 40i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 6u8, room_id: 3u8, chest_bit: 1u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 6u8, room_id: 6u8, chest_bit: 2u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_MEGATON_HAMMER, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D7: Water Temple (6 N64 Small Keys, Boss Key, Map, Compass, Longshot)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 1u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 2u8, chest_bit: 2u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_SPECIAL, cond_param: WATER_SPEC_CRACKED_WALL, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 2u8, chest_bit: 3u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    // Famous hidden Small Key beneath Central Pillar floating block (revealed when water_level >= Mid!)
+    DungeonChestSpec { x_dm: 0i16, y_dm: -12i16, z_dm: 0i16, dungeon_idx: 7u8, room_id: 3u8, chest_bit: 4u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_WATER_MIN, cond_param: WATER_LEVEL_MID, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 7u8, room_id: 4u8, chest_bit: 5u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 3u8, cond_kind: DCOND_SPECIAL, cond_param: WATER_SPEC_DRAGON_GATE, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 7u8, room_id: 6u8, chest_bit: 6u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_LONGSHOT, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_DARK_LINK, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 7u8, room_id: 7u8, chest_bit: 7u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 4u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 8u8, chest_bit: 8u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 5u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 8u8, chest_bit: 9u8, reward_kind: DREWARD_BOSS_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D8: Shadow Temple (5 Small Keys, Boss Key, Map, Compass, Hover Boots)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 1u8, chest_bit: 1u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_HOVER_BOOTS, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_DEAD_HAND_SHADOW, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 2u8, chest_bit: 2u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 2u8, chest_bit: 3u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 3u8, chest_bit: 4u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 3u8, chest_bit: 5u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_SPECIAL, cond_param: SHADOW_SPEC_SKULL, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 8u8, room_id: 4u8, chest_bit: 6u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 3u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 6u8, chest_bit: 7u8, reward_kind: DREWARD_BOSS_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 8u8, room_id: 6u8, chest_bit: 8u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 4u8, cond_kind: DCOND_LENS, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D9: Spirit Temple (5 Small Keys, Boss Key, Map, Compass, Silver Gauntlets [Child], Mirror Shield [Adult])
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 9u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 9u8, room_id: 2u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_SPECIAL, cond_param: SPIRIT_SPEC_CHILD_SUN, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 9u8, room_id: 3u8, chest_bit: 2u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_SILVER_GAUNTLETS, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_IRON_KNUCKLE_1, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 4u8, chest_bit: 3u8, reward_kind: DREWARD_COMPASS, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 4u8, chest_bit: 4u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 5u8, chest_bit: 5u8, reward_kind: DREWARD_MAP, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 5u8, chest_bit: 6u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 3u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 6u8, chest_bit: 7u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_MIRROR_SHIELD, cond_kind: DCOND_MINIBOSS, cond_param: MBOSS_IRON_KNUCKLE_2, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 9u8, room_id: 6u8, chest_bit: 8u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 4u8, cond_kind: DCOND_SPECIAL, cond_param: SPIRIT_SPEC_MIRROR_SHIELD, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 9u8, room_id: 7u8, chest_bit: 9u8, reward_kind: DREWARD_BOSS_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D10: Gerudo's Training Ground (All 9 Small Keys behind 0 locked doors + Ice Arrows in R11!)
+    DungeonChestSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 10u8, room_id: 1u8, chest_bit: 0u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 10u8, room_id: 1u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 10u8, room_id: 1u8, chest_bit: 2u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 2u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 10u8, room_id: 2u8, chest_bit: 3u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 3u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 10u8, room_id: 2u8, chest_bit: 4u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 4u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 40i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 10u8, room_id: 2u8, chest_bit: 5u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 5u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 10u8, room_id: 3u8, chest_bit: 6u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 6u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 10u8, room_id: 3u8, chest_bit: 7u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 7u8, cond_kind: DCOND_LENS, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 10u8, room_id: 4u8, chest_bit: 8u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 8u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 10u8, room_id: 11u8, chest_bit: 9u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_ICE_ARROWS, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+
+    // D11: Ganon's Castle (Golden Gauntlets in Shadow Trial, 2 Small Keys in Light Trial, Bombchus in Spirit Trial, Boss Key in Tower!)
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 11u8, room_id: 3u8, chest_bit: 0u8, reward_kind: DREWARD_DUNGEON_ITEM, reward_param: DITEM_GOLDEN_GAUNTLETS, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 11u8, room_id: 5u8, chest_bit: 1u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 11u8, room_id: 11u8, chest_bit: 2u8, reward_kind: DREWARD_SMALL_KEY, reward_param: 1u8, cond_kind: DCOND_SWITCH, cond_param: 11u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 11u8, room_id: 6u8, chest_bit: 3u8, reward_kind: DREWARD_BOMBCHU, reward_param: 10u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 11u8, room_id: 7u8, chest_bit: 4u8, reward_kind: DREWARD_BOSS_KEY, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: -45i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 11u8, room_id: 8u8, chest_bit: 5u8, reward_kind: DREWARD_REFILL_AMMO_MAGIC, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 45i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 11u8, room_id: 7u8, chest_bit: 6u8, reward_kind: DREWARD_HEART, reward_param: 0u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+    DungeonChestSpec { x_dm: 35i16, y_dm: 0i16, z_dm: 20i16, dungeon_idx: 11u8, room_id: 0u8, chest_bit: 7u8, reward_kind: DREWARD_RUPEES, reward_param: 50u8, cond_kind: DCOND_NONE, cond_param: 0u8, pad0: 0u8, pad1: 0u16 },
+]
+
+// ============================================================================
+// 5. ALL DUNGEON SWITCHES, PUZZLE TRIGGERS, GORONS, ORBS & BOSS ARENAS
+// ============================================================================
+
+pub const DUNGEON_SWITCHES: [DungeonSwitchSpec; 93] = [
+    // D0: Great Deku Tree (Web drop, B1 torch web, B1 water dive, B1 floor web, 2-3-1 Scrubs, Gohma)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 0u8, room_id: 3u8, switch_bit: 0u8, switch_kind: DSW_FLOOR, param: DEKU_SPEC_WEB_1F, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 0u8, room_id: 4u8, switch_bit: 1u8, switch_kind: DSW_TORCH_WEB, param: DEKU_SPEC_WEB_B1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 0u8, room_id: 5u8, switch_bit: 2u8, switch_kind: DSW_FLOOR, param: DEKU_SPEC_WATER_B1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 0u8, room_id: 5u8, switch_bit: 3u8, switch_kind: DSW_TORCH_WEB, param: DEKU_SPEC_WEB_FLOOR, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 20i16, dungeon_idx: 0u8, room_id: 6u8, switch_bit: 4u8, switch_kind: DSW_SCRUB_ORDER, param: 1u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 20i16, dungeon_idx: 0u8, room_id: 6u8, switch_bit: 5u8, switch_kind: DSW_SCRUB_ORDER, param: 2u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: 20i16, dungeon_idx: 0u8, room_id: 6u8, switch_bit: 6u8, switch_kind: DSW_SCRUB_ORDER, param: 3u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 0u8, room_id: 6u8, switch_bit: 7u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_GOHMA, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D1: Dodongo's Cavern (Bomb Flower stairs, Lizalfos 1&2, Eye Switch, Giant Skull L/R Eyes, Boss Floor, King Dodongo)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -30i16, dungeon_idx: 1u8, room_id: 1u8, switch_bit: 0u8, switch_kind: DSW_BOMB_WALL, param: DODONGO_SPEC_STAIRS, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 1u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_LIZALFOS_1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 1u8, room_id: 3u8, switch_bit: 2u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_LIZALFOS_2, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 1u8, room_id: 4u8, switch_bit: 2u8, switch_kind: DSW_EYE, param: 0u8, req_item: DREQ_SLINGSHOT, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 1u8, room_id: 5u8, switch_bit: 3u8, switch_kind: DSW_BOMB_WALL, param: DODONGO_SPEC_EYE_L, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 1u8, room_id: 5u8, switch_bit: 4u8, switch_kind: DSW_BOMB_WALL, param: DODONGO_SPEC_EYE_R, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 1u8, room_id: 6u8, switch_bit: 5u8, switch_kind: DSW_BOMB_WALL, param: DODONGO_SPEC_BOSS_FLOOR, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 1u8, room_id: 6u8, switch_bit: 6u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_KING_DODONGO, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D2: Jabu-Jabu's Belly (Uvula 0, Ruto carry & weight switch, 3 Tentacles, Big Octo, Curved Uvula 5, Barinade)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 2u8, room_id: 0u8, switch_bit: 0u8, switch_kind: DSW_EYE, param: 0u8, req_item: DREQ_SLINGSHOT, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -25i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 2u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_RUTO_NPC, param: JABU_SPEC_RUTO_MET, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 25i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 2u8, room_id: 2u8, switch_bit: 2u8, switch_kind: DSW_WEIGHT, param: JABU_SPEC_RUTO_SWITCH, req_item: DREQ_RUTO_CARRY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 2u8, room_id: 3u8, switch_bit: 3u8, switch_kind: DSW_EYE, param: JABU_SPEC_TENT_RED, req_item: DREQ_BOOMERANG, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 2u8, room_id: 3u8, switch_bit: 4u8, switch_kind: DSW_EYE, param: JABU_SPEC_TENT_BLUE, req_item: DREQ_BOOMERANG, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 30i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 2u8, room_id: 3u8, switch_bit: 6u8, switch_kind: DSW_EYE, param: JABU_SPEC_TENT_GREEN, req_item: DREQ_BOOMERANG, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 2u8, room_id: 4u8, switch_bit: 7u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_BIG_OCTO, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 2u8, room_id: 5u8, switch_bit: 5u8, switch_kind: DSW_EYE, param: 0u8, req_item: DREQ_BOOMERANG, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 2u8, room_id: 6u8, switch_bit: 8u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_BARINADE, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D3: Ice Cavern (Silver Rupees 1, Blue Fire spring + Red Ice melt, Sliding Ice puzzle, White Wolfos)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 3u8, room_id: 1u8, switch_bit: 0u8, switch_kind: DSW_SILVER_RUPEES, param: ICE_SPEC_RUPEES_1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -20i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 3u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_BLUE_FIRE, param: 0u8, req_item: DREQ_EMPTY_BOTTLE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 20i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 3u8, room_id: 2u8, switch_bit: 2u8, switch_kind: DSW_BLUE_FIRE, param: ICE_SPEC_RED_ICE, req_item: DREQ_BLUE_FIRE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 3u8, room_id: 3u8, switch_bit: 3u8, switch_kind: DSW_SILVER_RUPEES, param: ICE_SPEC_BLOCK_PUZZLE, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 3u8, room_id: 4u8, switch_bit: 4u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_WHITE_WOLFOS, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D4: Bottom of the Well (Zelda's Lullaby water drain, B3 Silver Rupee escape, Dead Hand)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 4u8, room_id: 1u8, switch_bit: 0u8, switch_kind: DSW_SONG_CREST, param: WELL_SPEC_DRAINED, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 4u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_SILVER_RUPEES, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 4u8, room_id: 3u8, switch_bit: 2u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_DEAD_HAND_WELL, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D5: Forest Temple (Stalfos 1, Well Drain, Twist W Eye, Joelle, Stalfos 2, Twist E Eye, Beth, Amy, Meg, Phantom Ganon)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 5u8, room_id: 2u8, switch_bit: 0u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_STALFOS_1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 5u8, room_id: 3u8, switch_bit: 1u8, switch_kind: DSW_FLOOR, param: FOREST_SPEC_WELL_DRAINED, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: -10i16, dungeon_idx: 5u8, room_id: 5u8, switch_bit: 2u8, switch_kind: DSW_TWIST_EYE, param: FOREST_SPEC_TWIST_W, req_item: DREQ_FAIRY_BOW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 5u8, room_id: 5u8, switch_bit: 3u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_POE_JOELLE, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -10i16, dungeon_idx: 5u8, room_id: 6u8, switch_bit: 4u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_STALFOS_2, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: -10i16, dungeon_idx: 5u8, room_id: 7u8, switch_bit: 5u8, switch_kind: DSW_TWIST_EYE, param: FOREST_SPEC_TWIST_E, req_item: DREQ_FAIRY_BOW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 25i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 5u8, room_id: 7u8, switch_bit: 6u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_POE_BETH, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 25i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 5u8, room_id: 8u8, switch_bit: 7u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_POE_AMY, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 5u8, room_id: 1u8, switch_bit: 8u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_POE_MEG, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 5u8, room_id: 9u8, switch_bit: 9u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_PHANTOM_GANON, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D6: Fire Temple (ALL 9 Caged Gorons [0..7 = 8 Small Keys, 8 = Boss Key!], 2 Flare Dancers, Hammer Pillar Drop, Volvagia)
+    DungeonSwitchSpec { x_dm: -40i16, y_dm: 0i16, z_dm: -10i16, dungeon_idx: 6u8, room_id: 0u8, switch_bit: 0u8, switch_kind: DSW_GORON_CAGE, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -45i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 6u8, room_id: 1u8, switch_bit: 1u8, switch_kind: DSW_GORON_CAGE, param: 1u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 45i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 6u8, room_id: 1u8, switch_bit: 2u8, switch_kind: DSW_GORON_CAGE, param: 2u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 6u8, room_id: 2u8, switch_bit: 3u8, switch_kind: DSW_GORON_CAGE, param: 3u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 6u8, room_id: 2u8, switch_bit: 4u8, switch_kind: DSW_GORON_CAGE, param: 4u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 6u8, room_id: 3u8, switch_bit: 5u8, switch_kind: DSW_GORON_CAGE, param: 5u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 6u8, room_id: 4u8, switch_bit: 10u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_FLARE_DANCER_1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 6u8, room_id: 5u8, switch_bit: 6u8, switch_kind: DSW_GORON_CAGE, param: 6u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 6u8, room_id: 6u8, switch_bit: 9u8, switch_kind: DSW_HAMMER_PILLAR, param: FIRE_SPEC_PILLAR_DROPPED, req_item: DREQ_HAMMER, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 6u8, room_id: 7u8, switch_bit: 7u8, switch_kind: DSW_GORON_CAGE, param: 7u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -30i16, y_dm: 0i16, z_dm: 0i16, dungeon_idx: 6u8, room_id: 8u8, switch_bit: 11u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_FLARE_DANCER_2, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 30i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 6u8, room_id: 8u8, switch_bit: 8u8, switch_kind: DSW_GORON_CAGE, param: 8u8, req_item: DREQ_HAMMER, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 6u8, room_id: 9u8, switch_bit: 12u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_VOLVAGIA, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D7: Water Temple (3 Water Level Lullaby Crests Low/Mid/High, Cracked Wall, Dragon Gate, Dark Link, Song of Time River, Morpha)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 7u8, room_id: 1u8, switch_bit: 0u8, switch_kind: DSW_LULLABY_WATER, param: WATER_LEVEL_LOW, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 7u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_BOMB_WALL, param: WATER_SPEC_CRACKED_WALL, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 3u8, switch_bit: 2u8, switch_kind: DSW_LULLABY_WATER, param: WATER_LEVEL_MID, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 7u8, room_id: 4u8, switch_bit: 3u8, switch_kind: DSW_EYE, param: WATER_SPEC_DRAGON_GATE, req_item: DREQ_HOOKSHOT, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -25i16, dungeon_idx: 7u8, room_id: 5u8, switch_bit: 4u8, switch_kind: DSW_LULLABY_WATER, param: WATER_LEVEL_HIGH, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 7u8, room_id: 6u8, switch_bit: 5u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_DARK_LINK, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 7u8, room_id: 6u8, switch_bit: 6u8, switch_kind: DSW_SONG_CREST, param: WATER_SPEC_SOT_RIVER, req_item: DREQ_SONG_OF_TIME, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 7u8, room_id: 9u8, switch_bit: 7u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_MORPHA, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D8: Shadow Temple (Din's Fire entry, Truth Spinner, Dead Hand, Giant Skull Bomb, Ghost Ferry Lullaby, Bomb Bird Bridge, Bongo Bongo)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 8u8, room_id: 0u8, switch_bit: 0u8, switch_kind: DSW_TORCH_WEB, param: SHADOW_SPEC_DINS_ENTRY, req_item: DREQ_DINS_FIRE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -20i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 8u8, room_id: 1u8, switch_bit: 1u8, switch_kind: DSW_FLOOR, param: SHADOW_SPEC_SPINNER, req_item: DREQ_LENS, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 15i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 8u8, room_id: 1u8, switch_bit: 2u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_DEAD_HAND_SHADOW, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 8u8, room_id: 3u8, switch_bit: 3u8, switch_kind: DSW_BOMB_WALL, param: SHADOW_SPEC_SKULL, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 8u8, room_id: 5u8, switch_bit: 4u8, switch_kind: DSW_SONG_CREST, param: SHADOW_SPEC_FERRY, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -20i16, dungeon_idx: 8u8, room_id: 7u8, switch_bit: 5u8, switch_kind: DSW_BOMB_WALL, param: SHADOW_SPEC_BRIDGE, req_item: DREQ_BOMB, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 8u8, room_id: 8u8, switch_bit: 6u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_BONGO_BONGO, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D9: Spirit Temple (Child Sun Bombchu, Iron Knuckle 1, Cobra Mirror, Iron Knuckle 2, Mirror Shield Goddess Face Melt, Nabooru, Twinrova)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 9u8, room_id: 2u8, switch_bit: 0u8, switch_kind: DSW_MIRROR_SUN, param: SPIRIT_SPEC_CHILD_SUN, req_item: DREQ_EXPLOSIVE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 9u8, room_id: 3u8, switch_bit: 1u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_IRON_KNUCKLE_1, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 9u8, room_id: 5u8, switch_bit: 2u8, switch_kind: DSW_MIRROR_SUN, param: SPIRIT_SPEC_COBRA_MIRROR, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 9u8, room_id: 6u8, switch_bit: 3u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_IRON_KNUCKLE_2, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 9u8, room_id: 7u8, switch_bit: 4u8, switch_kind: DSW_MIRROR_SUN, param: SPIRIT_SPEC_FACE_MELTED, req_item: DREQ_MIRROR_SHIELD, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -15i16, dungeon_idx: 9u8, room_id: 8u8, switch_bit: 5u8, switch_kind: DSW_MINIBOSS_ARENA, param: MBOSS_IRON_KNUCKLE_3, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 9u8, room_id: 9u8, switch_bit: 6u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_TWINROVA, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+
+    // D11: Ganon's Castle (6 Sage Barrier Orbs + 6 Anti-Softlock Refill Pots + Light Lullaby Key Crest + Ganondorf + Ganon!)
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 1u8, switch_bit: 0u8, switch_kind: DSW_SAGE_ORB, param: 0u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 1u8, switch_bit: 20u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 2u8, switch_bit: 1u8, switch_kind: DSW_SAGE_ORB, param: 1u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 2u8, switch_bit: 21u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 3u8, switch_bit: 2u8, switch_kind: DSW_SAGE_ORB, param: 2u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 3u8, switch_bit: 22u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 4u8, switch_bit: 3u8, switch_kind: DSW_SAGE_ORB, param: 3u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 4u8, switch_bit: 23u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: 10i16, dungeon_idx: 11u8, room_id: 11u8, switch_bit: 11u8, switch_kind: DSW_SONG_CREST, param: 0u8, req_item: DREQ_LULLABY, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 12u8, switch_bit: 4u8, switch_kind: DSW_SAGE_ORB, param: 4u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: -35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 12u8, switch_bit: 24u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -35i16, dungeon_idx: 11u8, room_id: 6u8, switch_bit: 5u8, switch_kind: DSW_SAGE_ORB, param: 5u8, req_item: DREQ_LIGHT_ARROW, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 35i16, y_dm: 0i16, z_dm: 15i16, dungeon_idx: 11u8, room_id: 6u8, switch_bit: 25u8, switch_kind: DSW_REFILL_POT, param: 0u8, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -40i16, dungeon_idx: 11u8, room_id: 8u8, switch_bit: 6u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_GANONDORF, req_item: DREQ_NONE, pad0: 0u8, pad1: 0u16 },
+    DungeonSwitchSpec { x_dm: 0i16, y_dm: 0i16, z_dm: -45i16, dungeon_idx: 11u8, room_id: 10u8, switch_bit: 7u8, switch_kind: DSW_BOSS_ARENA, param: BOSS_GANON, req_item: DREQ_MASTER_SWORD, pad0: 0u8, pad1: 0u16 },
+]
+
+// ============================================================================
+// 6. PERSISTENT DUNGEON PUSH BLOCKS (Forest Block Maze, Ice Cavern, Water, Shadow, Spirit, Fire, Ganon)
+// ============================================================================
+
+pub const DUNGEON_BLOCKS: [DungeonBlockSpec; 10] = [
+    // Deku Tree B1 shortcut block
+    DungeonBlockSpec { cx_dm: -20i16, by_dm: 0i16, cz_dm: 15i16, rail_min_dm: -20i16, rail_max_dm: 20i16, dungeon_idx: 0u8, room_id: 5u8, axis: 0u8, strength_req: 0u8, switch_bit: 10u8, special_bit: 0u8, pad: 0u32 },
+    // Dodongo's Cavern Armos switch block
+    DungeonBlockSpec { cx_dm: -25i16, by_dm: 0i16, cz_dm: 15i16, rail_min_dm: -25i16, rail_max_dm: 15i16, dungeon_idx: 1u8, room_id: 2u8, axis: 0u8, strength_req: 0u8, switch_bit: 10u8, special_bit: 0u8, pad: 0u32 },
+    // Ice Cavern sliding ice push block
+    DungeonBlockSpec { cx_dm: -30i16, by_dm: 0i16, cz_dm: 10i16, rail_min_dm: -30i16, rail_max_dm: 30i16, dungeon_idx: 3u8, room_id: 3u8, axis: 0u8, strength_req: 0u8, switch_bit: 10u8, special_bit: ICE_SPEC_BLOCK_PUZZLE, pad: 0u32 },
+    // Forest Temple Persistent 3D Push-Block Maze (2 blocks, persisted permanently across exits & SRAM!)
+    DungeonBlockSpec { cx_dm: -30i16, by_dm: 0i16, cz_dm: 15i16, rail_min_dm: -30i16, rail_max_dm: 20i16, dungeon_idx: 5u8, room_id: 4u8, axis: 0u8, strength_req: 0u8, switch_bit: 12u8, special_bit: FOREST_SPEC_BLOCK_MAZE, pad: 0u32 },
+    DungeonBlockSpec { cx_dm: 25i16, by_dm: 0i16, cz_dm: 25i16, rail_min_dm: -20i16, rail_max_dm: 25i16, dungeon_idx: 5u8, room_id: 4u8, axis: 1u8, strength_req: 0u8, switch_bit: 13u8, special_bit: FOREST_SPEC_BLOCK_MAZE, pad: 0u32 },
+    // Fire Temple 2F fire-geyser elevator push block
+    DungeonBlockSpec { cx_dm: -20i16, by_dm: 0i16, cz_dm: 25i16, rail_min_dm: -20i16, rail_max_dm: 25i16, dungeon_idx: 6u8, room_id: 2u8, axis: 0u8, strength_req: 0u8, switch_bit: 14u8, special_bit: FIRE_SPEC_BOULDER_MAZE, pad: 0u32 },
+    // Water Temple Central Chamber persistent push block
+    DungeonBlockSpec { cx_dm: -20i16, by_dm: 0i16, cz_dm: 20i16, rail_min_dm: -20i16, rail_max_dm: 20i16, dungeon_idx: 7u8, room_id: 3u8, axis: 0u8, strength_req: 0u8, switch_bit: 10u8, special_bit: WATER_SPEC_FLOAT_BLOCK, pad: 0u32 },
+    // Shadow Temple Crushing Spiked Wall stopper block
+    DungeonBlockSpec { cx_dm: -25i16, by_dm: 0i16, cz_dm: 20i16, rail_min_dm: -25i16, rail_max_dm: 20i16, dungeon_idx: 8u8, room_id: 3u8, axis: 0u8, strength_req: 0u8, switch_bit: 10u8, special_bit: 0u8, pad: 0u32 },
+    // Spirit Temple Silver Gauntlets heavy East Wing block (strength_req = 2!)
+    DungeonBlockSpec { cx_dm: 25i16, by_dm: 0i16, cz_dm: 10i16, rail_min_dm: 0i16, rail_max_dm: 25i16, dungeon_idx: 9u8, room_id: 4u8, axis: 0u8, strength_req: 2u8, switch_bit: 10u8, special_bit: SPIRIT_SPEC_ADULT_WING, pad: 0u32 },
+    // Ganon's Castle Fire/Light Trial Golden Gauntlets granite pillar (strength_req = 3!)
+    DungeonBlockSpec { cx_dm: 0i16, by_dm: 0i16, cz_dm: 15i16, rail_min_dm: 0i16, rail_max_dm: 35i16, dungeon_idx: 11u8, room_id: 4u8, axis: 0u8, strength_req: 3u8, switch_bit: 15u8, special_bit: 0u8, pad: 0u32 },
+]
+
+// ============================================================================
+// 7. FORMAL GLITCHLESS SOLVABILITY DAG (Authentic N64 Normal Quest Table E)
+// ============================================================================
+
+pub const DAG_RULES: [DagRuleSpec; 60] = [
+    // Child Era: Kokiri Forest -> Deku Tree
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_START, req_any: 0u64, grant_bit: DAG_BIT_KOKIRI_SWORD.to_u8(), zone_id: 0u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_START, req_any: 0u64, grant_bit: DAG_BIT_DEKU_SHIELD.to_u8(), zone_id: 0u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_KOKIRI_SWORD) | (1u64 << DAG_BIT_DEKU_SHIELD), req_any: 0u64, grant_bit: DAG_BIT_SLINGSHOT.to_u8(), zone_id: 21u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_KOKIRI_SWORD) | (1u64 << DAG_BIT_DEKU_SHIELD) | (1u64 << DAG_BIT_SLINGSHOT), req_any: 0u64, grant_bit: DAG_BIT_EMERALD.to_u8(), zone_id: 21u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_EMERALD, req_any: 0u64, grant_bit: DAG_BIT_FAIRY_OCARINA.to_u8(), zone_id: 0u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Child Era: Hyrule Castle -> Saria -> Darunia -> Dodongo's Cavern
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_EMERALD, req_any: 0u64, grant_bit: DAG_BIT_ZELDAS_LETTER.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_ZELDAS_LETTER, req_any: 0u64, grant_bit: DAG_BIT_LULLABY.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ZELDAS_LETTER) | (1u64 << DAG_BIT_FAIRY_OCARINA), req_any: 0u64, grant_bit: DAG_BIT_SARIAS_SONG.to_u8(), zone_id: 2u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ZELDAS_LETTER) | (1u64 << DAG_BIT_LULLABY) | (1u64 << DAG_BIT_SARIAS_SONG), req_any: 0u64, grant_bit: DAG_BIT_GORON_BRACELET.to_u8(), zone_id: 11u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_GORON_BRACELET) | (1u64 << DAG_BIT_SLINGSHOT), req_any: 0u64, grant_bit: DAG_BIT_BOMB_BAG.to_u8(), zone_id: 22u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_KOKIRI_SWORD), req_any: 0u64, grant_bit: DAG_BIT_RUBY.to_u8(), zone_id: 22u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Child Era: Great Fairies (Magic Meter + Din's Fire) & Zora's Domain -> Jabu-Jabu
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LULLABY), req_any: 0u64, grant_bit: DAG_BIT_MAGIC_METER.to_u8(), zone_id: 10u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LULLABY) | (1u64 << DAG_BIT_MAGIC_METER), req_any: 0u64, grant_bit: DAG_BIT_DINS_FIRE.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LULLABY), req_any: 0u64, grant_bit: DAG_BIT_SILVER_SCALE.to_u8(), zone_id: 14u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_SILVER_SCALE, req_any: 0u64, grant_bit: DAG_BIT_EMPTY_BOTTLE.to_u8(), zone_id: 16u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_EMPTY_BOTTLE) | (1u64 << DAG_BIT_SLINGSHOT), req_any: 0u64, grant_bit: DAG_BIT_BOOMERANG.to_u8(), zone_id: 23u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_BOOMERANG) | (1u64 << DAG_BIT_KOKIRI_SWORD), req_any: 0u64, grant_bit: DAG_BIT_SAPPHIRE.to_u8(), zone_id: 23u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Door of Time & 7-Year Time Skip -> Adult Era + Master Sword + Light Medallion
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_EMERALD) | (1u64 << DAG_BIT_RUBY) | (1u64 << DAG_BIT_SAPPHIRE), req_any: 0u64, grant_bit: DAG_BIT_OCARINA_OF_TIME.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_OCARINA_OF_TIME, req_any: 0u64, grant_bit: DAG_BIT_SONG_OF_TIME.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_EMERALD) | (1u64 << DAG_BIT_RUBY) | (1u64 << DAG_BIT_SAPPHIRE) | (1u64 << DAG_BIT_OCARINA_OF_TIME) | (1u64 << DAG_BIT_SONG_OF_TIME), req_any: 0u64, grant_bit: DAG_BIT_ADULT_ERA.to_u8(), zone_id: 6u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_ADULT_ERA, req_any: 0u64, grant_bit: DAG_BIT_MASTER_SWORD.to_u8(), zone_id: 6u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_ADULT_ERA, req_any: 0u64, grant_bit: DAG_BIT_LIGHT_MED.to_u8(), zone_id: 6u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Adult Era: Dampe Hookshot & Optional Epona
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_ADULT_ERA, req_any: 0u64, grant_bit: DAG_BIT_HOOKSHOT.to_u8(), zone_id: 9u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_ZELDAS_LETTER), req_any: 0u64, grant_bit: DAG_BIT_EPONA.to_u8(), zone_id: 4u8, optional_flag: 1u8, pad0: 0u8, pad1: 0u32 },
+
+    // Forest Temple -> Fairy Bow -> Forest Medallion -> Prelude (Bidirectional Child Return!)
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_FAIRY_BOW.to_u8(), zone_id: 26u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_FOREST_MED.to_u8(), zone_id: 26u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_FOREST_MED, req_any: 0u64, grant_bit: DAG_BIT_PRELUDE_CHILD_RETURN.to_u8(), zone_id: 6u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Fire Temple -> Megaton Hammer -> Fire Medallion (NO Forest Medallion or Bow required -> Fire-before-Forest!)
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_BOMB_BAG), req_any: 0u64, grant_bit: DAG_BIT_GORON_TUNIC.to_u8(), zone_id: 11u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_GORON_TUNIC), req_any: 0u64, grant_bit: DAG_BIT_MEGATON_HAMMER.to_u8(), zone_id: 27u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_MEGATON_HAMMER) | (1u64 << DAG_BIT_GORON_TUNIC) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_FIRE_MED.to_u8(), zone_id: 27u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Ice Cavern -> Blue Fire / Iron Boots / Zora Tunic -> Water Temple -> Longshot -> Water Medallion -> Fire Arrows
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_EMPTY_BOTTLE) | (1u64 << DAG_BIT_LULLABY), req_any: 0u64, grant_bit: DAG_BIT_BLUE_FIRE.to_u8(), zone_id: 24u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_BLUE_FIRE), req_any: 0u64, grant_bit: DAG_BIT_IRON_BOOTS.to_u8(), zone_id: 24u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_BLUE_FIRE), req_any: 0u64, grant_bit: DAG_BIT_ZORA_TUNIC.to_u8(), zone_id: 14u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_IRON_BOOTS) | (1u64 << DAG_BIT_ZORA_TUNIC) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LULLABY) | (1u64 << DAG_BIT_SONG_OF_TIME), req_any: 0u64, grant_bit: DAG_BIT_LONGSHOT.to_u8(), zone_id: 28u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_IRON_BOOTS) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_WATER_MED.to_u8(), zone_id: 28u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_WATER_MED) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_MAGIC_METER), req_any: 0u64, grant_bit: DAG_BIT_FIRE_ARROWS.to_u8(), zone_id: 16u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Windmill Paradox -> Bottom of the Well (0 keys!) -> Lens of Truth
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_ADULT_ERA, req_any: 0u64, grant_bit: DAG_BIT_SONG_OF_STORMS.to_u8(), zone_id: 8u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_PRELUDE_CHILD_RETURN) | (1u64 << DAG_BIT_SONG_OF_STORMS) | (1u64 << DAG_BIT_LULLABY) | (1u64 << DAG_BIT_MAGIC_METER), req_any: 0u64, grant_bit: DAG_BIT_LENS_OF_TRUTH.to_u8(), zone_id: 25u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Shadow Temple (strictly requires Forest + Fire + Water Medallions for Nocturne!)
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_FOREST_MED) | (1u64 << DAG_BIT_FIRE_MED) | (1u64 << DAG_BIT_WATER_MED), req_any: 0u64, grant_bit: DAG_BIT_NOCTURNE.to_u8(), zone_id: 8u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_NOCTURNE) | (1u64 << DAG_BIT_DINS_FIRE) | (1u64 << DAG_BIT_LENS_OF_TRUTH) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_IRON_BOOTS) | (1u64 << DAG_BIT_LULLABY), req_any: 0u64, grant_bit: DAG_BIT_HOVER_BOOTS.to_u8(), zone_id: 29u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_HOVER_BOOTS) | (1u64 << DAG_BIT_LENS_OF_TRUTH) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_SHADOW_MED.to_u8(), zone_id: 29u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Gerudo's Fortress -> Wasteland -> Dual-Era Spirit Temple (Spirit-before-Shadow via Longshot!)
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_HOOKSHOT), req_any: (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_EPONA), grant_bit: DAG_BIT_GERUDO_CARD.to_u8(), zone_id: 18u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_GERUDO_CARD) | (1u64 << DAG_BIT_LENS_OF_TRUTH), req_any: (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_HOVER_BOOTS), grant_bit: DAG_BIT_REQUIEM.to_u8(), zone_id: 20u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_PRELUDE_CHILD_RETURN) | (1u64 << DAG_BIT_REQUIEM) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_SLINGSHOT), req_any: 0u64, grant_bit: DAG_BIT_SILVER_GAUNTLETS.to_u8(), zone_id: 30u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_ADULT_ERA) | (1u64 << DAG_BIT_SILVER_GAUNTLETS) | (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LULLABY), req_any: 0u64, grant_bit: DAG_BIT_MIRROR_SHIELD.to_u8(), zone_id: 30u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_MIRROR_SHIELD) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: (1u64 << DAG_BIT_DINS_FIRE) | (1u64 << DAG_BIT_FIRE_ARROWS), grant_bit: DAG_BIT_SPIRIT_MED.to_u8(), zone_id: 30u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+
+    // Optional Mini-Dungeon: Gerudo's Training Ground -> Ice Arrows
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_GERUDO_CARD) | (1u64 << DAG_BIT_HOOKSHOT) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_MEGATON_HAMMER) | (1u64 << DAG_BIT_IRON_BOOTS) | (1u64 << DAG_BIT_LENS_OF_TRUTH), req_any: 0u64, grant_bit: DAG_BIT_ICE_ARROWS.to_u8(), zone_id: 31u8, optional_flag: 1u8, pad0: 0u8, pad1: 0u32 },
+
+    // Endgame Finale: Light Arrows -> Rainbow Bridge -> 6 Sage Barrier Trials -> Tower -> Ganondorf -> 3:00 Collapse -> Ganon -> Victory!
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_SHADOW_MED) | (1u64 << DAG_BIT_SPIRIT_MED) | (1u64 << DAG_BIT_FAIRY_BOW) | (1u64 << DAG_BIT_MAGIC_METER), req_any: 0u64, grant_bit: DAG_BIT_LIGHT_ARROWS.to_u8(), zone_id: 6u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_SHADOW_MED) | (1u64 << DAG_BIT_SPIRIT_MED) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_RAINBOW_BRIDGE.to_u8(), zone_id: 7u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_FIRE_ARROWS) | (1u64 << DAG_BIT_HOVER_BOOTS) | (1u64 << DAG_BIT_LENS_OF_TRUTH) | (1u64 << DAG_BIT_MEGATON_HAMMER) | (1u64 << DAG_BIT_LONGSHOT), req_any: 0u64, grant_bit: DAG_BIT_GOLDEN_GAUNTLETS.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_DINS_FIRE) | (1u64 << DAG_BIT_FIRE_ARROWS) | (1u64 << DAG_BIT_HOVER_BOOTS) | (1u64 << DAG_BIT_IRON_BOOTS) | (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_FOREST.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_EMPTY_BOTTLE) | (1u64 << DAG_BIT_BLUE_FIRE) | (1u64 << DAG_BIT_MEGATON_HAMMER) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_WATER.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_GOLDEN_GAUNTLETS) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_SHADOW.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_GORON_TUNIC) | (1u64 << DAG_BIT_HOVER_BOOTS) | (1u64 << DAG_BIT_GOLDEN_GAUNTLETS) | (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_FIRE.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_GOLDEN_GAUNTLETS) | (1u64 << DAG_BIT_LENS_OF_TRUTH) | (1u64 << DAG_BIT_LULLABY) | (1u64 << DAG_BIT_LONGSHOT) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_LIGHT.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_RAINBOW_BRIDGE) | (1u64 << DAG_BIT_MIRROR_SHIELD) | (1u64 << DAG_BIT_FIRE_ARROWS) | (1u64 << DAG_BIT_BOMB_BAG) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_TRIAL_SPIRIT.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_TRIAL_FOREST) | (1u64 << DAG_BIT_TRIAL_WATER) | (1u64 << DAG_BIT_TRIAL_SHADOW) | (1u64 << DAG_BIT_TRIAL_FIRE) | (1u64 << DAG_BIT_TRIAL_LIGHT) | (1u64 << DAG_BIT_TRIAL_SPIRIT) | (1u64 << DAG_BIT_MASTER_SWORD), req_any: 0u64, grant_bit: DAG_BIT_TOWER_BOSS_KEY.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_TOWER_BOSS_KEY) | (1u64 << DAG_BIT_MASTER_SWORD) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_GANONDORF_DOWN.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: 1u64 << DAG_BIT_GANONDORF_DOWN, req_any: 0u64, grant_bit: DAG_BIT_TOWER_ESCAPED.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+    DagRuleSpec { req_all: (1u64 << DAG_BIT_TOWER_ESCAPED) | (1u64 << DAG_BIT_MASTER_SWORD) | (1u64 << DAG_BIT_MEGATON_HAMMER) | (1u64 << DAG_BIT_LIGHT_ARROWS), req_any: 0u64, grant_bit: DAG_BIT_VICTORY.to_u8(), zone_id: 32u8, optional_flag: 0u8, pad0: 0u8, pad1: 0u32 },
+]
+
+// Compact .rodata Lookup Helpers (index directly, zero whole-array stack copy!)
+
+pub fn dungeon_find_room_spec(dungeon_idx: u8, room_id: u8) -> Option<DungeonRoomSpec> {
+    let i: u64 = 0u64
+    let n = DUNGEON_ROOMS.len()
+    while i < n {
+        let r = DUNGEON_ROOMS[i]
+        if r.dungeon_idx == dungeon_idx && r.room_id == room_id {
+            return .Some(r)
+        }
+        i += 1u64
+    }
+    .None
+}

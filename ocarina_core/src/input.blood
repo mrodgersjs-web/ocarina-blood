@@ -1,0 +1,176 @@
+namespace ocarina.core
+
+// Canonical 16-Bit N64 Buttons + Signed [-127..+127] Y-Up Analog Stick
+// Uses ^ 0xFFFFu16 / ^ 0xFFu8 bitwise complement (Blood v0.0.25 rejects ! on integers)
+
+pub fn InputState.new() -> InputState {
+    InputState {
+        move_x: 0.0f32,
+        move_y: 0.0f32,
+        move_mag: 0.0f32,
+        raw_mag: 0.0f32,
+        prev_held: 0u16,
+        held: 0u16,
+        pressed: 0u16,
+        released: 0u16,
+        stick_x_i8: 0i8,
+        stick_y_i8: 0i8,
+        stick_dir_prev: 0u8,
+        stick_dir_cur: 0u8,
+        nav_pressed: 0u8,
+        nav_hold_frames: 0u8,
+        nav_held_prev: 0u8,
+        pad: 0u8,
+    }
+}
+
+pub fn InputState.reset(mut inp: InputState) {
+    inp = InputState.new()
+}
+
+pub fn InputState.update(mut inp: InputState, raw_buttons: u32, raw_sx: i32, raw_sy: i32) {
+    // 1. Mask bits 14..15 to 0 and detect rising/falling edges via XOR complement
+    let cur = (raw_buttons & BTN_VALID_MASK.to_u32()).to_u16()
+    let prev = inp.held
+    inp.prev_held = prev
+    inp.held = cur
+    inp.pressed = cur & (prev ^ 0xFFFFu16)
+    inp.released = prev & (cur ^ 0xFFFFu16)
+
+    // 2. Signed axis clamp [-127..+127] (safe for i32::MIN, -128, +9999)
+    let cx = std.num.clamp(raw_sx, STICK_AXIS_MIN_I32, STICK_AXIS_MAX_I32)
+    let cy = std.num.clamp(raw_sy, STICK_AXIS_MIN_I32, STICK_AXIS_MAX_I32)
+    let fx = cx.to_f32()
+    let fy = cy.to_f32()
+
+    // 3. Radial unit-circle clamp: hypot(clamped_x, clamped_y) <= 127.0
+    let h = std.f32.hypot(fx, fy)
+    let clamped_x = if h > STICK_AXIS_MAX_F32 { fx * (STICK_AXIS_MAX_F32 / h) } else { fx }
+    let clamped_y = if h > STICK_AXIS_MAX_F32 { fy * (STICK_AXIS_MAX_F32 / h) } else { fy }
+    let raw_mag = if h > STICK_AXIS_MAX_F32 { 1.0f32 } else { h / STICK_AXIS_MAX_F32 }
+
+    // Truncate toward zero so integer hypot(stick_x_i8, stick_y_i8) <= 127 ALWAYS holds
+    inp.stick_x_i8 = std.f32.trunc(clamped_x).to_i32_sat().to_i8()
+    inp.stick_y_i8 = std.f32.trunc(clamped_y).to_i32_sat().to_i8()
+    inp.raw_mag = raw_mag
+
+    // 4. 12% deadzone with linear ramp (raw_mag - 0.12) / 0.88
+    if raw_mag <= STICK_DEADZONE || h <= 0.0f32 {
+        inp.move_x = 0.0f32
+        inp.move_y = 0.0f32
+        inp.move_mag = 0.0f32
+    } else {
+        let dir_x = fx / h
+        let dir_y = fy / h
+        let scaled = std.f32.clamp((raw_mag - STICK_DEADZONE) / (1.0f32 - STICK_DEADZONE), 0.0f32, 1.0f32)
+        inp.move_x = dir_x * scaled
+        inp.move_y = dir_y * scaled
+        inp.move_mag = scaled
+    }
+
+    // 5. Combined D-Pad + Stick menu navigation with 20f delay / 6f repeat
+    let sdir: u8 = 0u8
+    if inp.move_y >= STICK_MENU_THRESH {
+        sdir |= NAV_UP
+    }
+    if inp.move_y <= -STICK_MENU_THRESH {
+        sdir |= NAV_DOWN
+    }
+    if inp.move_x <= -STICK_MENU_THRESH {
+        sdir |= NAV_LEFT
+    }
+    if inp.move_x >= STICK_MENU_THRESH {
+        sdir |= NAV_RIGHT
+    }
+    inp.stick_dir_prev = inp.stick_dir_cur
+    inp.stick_dir_cur = sdir
+
+    let ddir: u8 = 0u8
+    if (cur & BTN_D_UP) != 0u16 {
+        ddir |= NAV_UP
+    }
+    if (cur & BTN_D_DOWN) != 0u16 {
+        ddir |= NAV_DOWN
+    }
+    if (cur & BTN_D_LEFT) != 0u16 {
+        ddir |= NAV_LEFT
+    }
+    if (cur & BTN_D_RIGHT) != 0u16 {
+        ddir |= NAV_RIGHT
+    }
+
+    let nav_held = sdir | ddir
+    let nav_rise = nav_held & (inp.nav_held_prev ^ 0xFFu8)
+    let nav_out = nav_rise
+    if nav_held != 0u8 && nav_held == inp.nav_held_prev {
+        if inp.nav_hold_frames < NAV_REPEAT_DELAY + NAV_REPEAT_RATE {
+            inp.nav_hold_frames += 1u8
+        }
+        if inp.nav_hold_frames >= NAV_REPEAT_DELAY + NAV_REPEAT_RATE {
+            inp.nav_hold_frames = NAV_REPEAT_DELAY
+        }
+        if inp.nav_hold_frames == NAV_REPEAT_DELAY {
+            nav_out |= nav_held
+        }
+    } else {
+        inp.nav_hold_frames = 0u8
+    }
+    inp.nav_held_prev = nav_held
+    inp.nav_pressed = nav_out
+}
+
+@inline(always)
+pub fn InputState.is_held(inp: InputState, mask: u16) -> bool {
+    (inp.held & mask) != 0u16
+}
+
+@inline(always)
+pub fn InputState.is_pressed(inp: InputState, mask: u16) -> bool {
+    (inp.pressed & mask) != 0u16
+}
+
+@inline(always)
+pub fn InputState.is_released(inp: InputState, mask: u16) -> bool {
+    (inp.released & mask) != 0u16
+}
+
+@inline(always)
+pub fn InputState.nav(inp: InputState, dir_mask: u8) -> bool {
+    (inp.nav_pressed & dir_mask) != 0u8
+}
+
+@inline(always)
+pub fn InputState.speed_tier(inp: InputState) -> StickSpeedTier {
+    if inp.move_mag <= 0.0f32 {
+        .Idle
+    } else if inp.move_mag < STICK_RUN_THRESHOLD {
+        .Walk
+    } else {
+        .Run
+    }
+}
+
+@inline(always)
+pub fn InputState.is_moving(inp: InputState) -> bool {
+    inp.move_mag > 0.0f32
+}
+
+@inline(always)
+pub fn InputState.is_walking(inp: InputState) -> bool {
+    inp.move_mag > 0.0f32 && inp.move_mag < STICK_RUN_THRESHOLD
+}
+
+@inline(always)
+pub fn InputState.is_running(inp: InputState) -> bool {
+    inp.move_mag >= STICK_RUN_THRESHOLD
+}
+
+@inline(always)
+pub fn InputState.ocarina_pitch_bend_st(inp: InputState) -> f32 {
+    inp.move_y * 2.0f32
+}
+
+@inline(always)
+pub fn InputState.ocarina_vibrato_depth(inp: InputState) -> f32 {
+    std.f32.abs(inp.move_x)
+}

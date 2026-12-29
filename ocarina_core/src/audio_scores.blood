@@ -1,0 +1,481 @@
+namespace ocarina.core
+
+// Clean-Room Original Music Scores (16 Tracks, 100% Original Compositions) & 47 Spatial 3D SFX Cues
+// Zero ripped audio, zero copyrighted melodies, immutable .rodata tables, zero Unsafe, zero heap allocs.
+
+// 16 B per track header (@derive(Copy) <= 64 B)
+@derive(Copy)
+pub struct TrackHeader {
+    pub step_samples: u32,
+    pub base_gain: f32,
+    pub mel_wave: u8,
+    pub harm_wave: u8,
+    pub bass_wave: u8,
+    pub arp_wave: u8,
+    pub pad_wave: u8,
+    pub combat_wave: u8,
+    pub reverb_send_pct: u8,
+    pub flags: u8,
+}
+
+// 24 B per SFX cue descriptor (@derive(Copy) <= 64 B)
+// flags: b0=vibrato, b1=two_tone_up, b2=two_tone_dn, b3=chord_bell, b4=pulse_gate
+@derive(Copy)
+pub struct SfxCueDesc {
+    pub freq_hz: f32,
+    pub slide_hz: f32,
+    pub gain: f32,
+    pub duration_samples: u32,
+    pub wave_id: u8,
+    pub secondary_wave: u8,
+    pub priority: u8,
+    pub flags: u8,
+    pub max_dist_dm: u16,
+    pub pad0: u16,
+}
+
+// TrackHeader flags
+pub const TRK_FLAG_PERCUSSION: u8 = 0x01u8
+pub const TRK_FLAG_COMBAT_LAYER: u8 = 0x02u8
+pub const TRK_FLAG_FANFARE: u8 = 0x04u8
+
+// SfxCueDesc flags
+pub const SFXF_VIBRATO: u8 = 0x01u8
+pub const SFXF_TWO_UP: u8 = 0x02u8
+pub const SFXF_TWO_DN: u8 = 0x04u8
+pub const SFXF_CHORD_BELL: u8 = 0x08u8
+pub const SFXF_PULSE_GATE: u8 = 0x10u8
+
+// 12-TET MIDI Note -> Hz Table (0 = rest, 1..95 = C#-1 .. B6)
+const MIDI_HZ: [f32; 96] = [
+    0.00f32, 8.66f32, 9.18f32, 9.72f32, 10.30f32, 10.91f32, 11.56f32, 12.25f32,
+    12.98f32, 13.75f32, 14.57f32, 15.43f32, 16.35f32, 17.32f32, 18.35f32, 19.45f32,
+    20.60f32, 21.83f32, 23.12f32, 24.50f32, 25.96f32, 27.50f32, 29.14f32, 30.87f32,
+    32.70f32, 34.65f32, 36.71f32, 38.89f32, 41.20f32, 43.65f32, 46.25f32, 49.00f32,
+    51.91f32, 55.00f32, 58.27f32, 61.74f32, 65.41f32, 69.30f32, 73.42f32, 77.78f32,
+    82.41f32, 87.31f32, 92.50f32, 98.00f32, 103.83f32, 110.00f32, 116.54f32, 123.47f32,
+    130.81f32, 138.59f32, 146.83f32, 155.56f32, 164.81f32, 174.61f32, 185.00f32, 196.00f32,
+    207.65f32, 220.00f32, 233.08f32, 246.94f32, 261.63f32, 277.18f32, 293.66f32, 311.13f32,
+    329.63f32, 349.23f32, 369.99f32, 392.00f32, 415.30f32, 440.00f32, 466.16f32, 493.88f32,
+    523.25f32, 554.37f32, 587.33f32, 622.25f32, 659.26f32, 698.46f32, 739.99f32, 783.99f32,
+    830.61f32, 880.00f32, 932.33f32, 987.77f32, 1046.50f32, 1108.73f32, 1174.66f32, 1244.51f32,
+    1318.51f32, 1396.91f32, 1479.98f32, 1567.98f32, 1661.22f32, 1760.00f32, 1864.66f32, 1975.53f32,
+]
+
+pub fn audio_midi_to_hz(note: u8) -> f32 {
+    if note == 0u8 || note >= 96u8 {
+        0.0f32
+    } else {
+        MIDI_HZ[note.to_u64()]
+    }
+}
+
+// 16 Track Headers (distinct tempos, timbres, reverb sends, combat layer flags)
+const TRACK_HEADERS: [TrackHeader; 16] = [
+    // 0: Title (spacious D Dorian harp + flute)
+    TrackHeader { step_samples: 14400u32, base_gain: 0.24f32, mel_wave: WAVE_FLUTE, harm_wave: WAVE_HARP, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 32u8, flags: 0u8 },
+    // 1: File Select (bright F Lydian music-box bell + harp)
+    TrackHeader { step_samples: 11200u32, base_gain: 0.22f32, mel_wave: WAVE_BELL, harm_wave: WAVE_HARP, bass_wave: WAVE_SINE, arp_wave: WAVE_BELL, pad_wave: WAVE_SINE, combat_wave: WAVE_TRI, reverb_send_pct: 36u8, flags: 0u8 },
+    // 2: Kokiri Forest (bright G major pastoral flute + harp)
+    TrackHeader { step_samples: 9600u32, base_gain: 0.24f32, mel_wave: WAVE_FLUTE, harm_wave: WAVE_TRI, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 20u8, flags: TRK_FLAG_COMBAT_LAYER },
+    // 3: Lost Woods (quirky F Dorian bouncy flute + pizzicato tri)
+    TrackHeader { step_samples: 7600u32, base_gain: 0.25f32, mel_wave: WAVE_FLUTE, harm_wave: WAVE_BELL, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_TRI, combat_wave: WAVE_SAW, reverb_send_pct: 18u8, flags: TRK_FLAG_PERCUSSION | TRK_FLAG_COMBAT_LAYER },
+    // 4: Hyrule Field Day (heroic C Mixolydian brass + sweeping flute)
+    TrackHeader { step_samples: 8800u32, base_gain: 0.25f32, mel_wave: WAVE_BRASS, harm_wave: WAVE_FLUTE, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_SAW, reverb_send_pct: 22u8, flags: TRK_FLAG_PERCUSSION | TRK_FLAG_COMBAT_LAYER },
+    // 5: Hyrule Field Night (sparse A minor cello + distant bells)
+    TrackHeader { step_samples: 18400u32, base_gain: 0.20f32, mel_wave: WAVE_BELL, harm_wave: WAVE_SINE, bass_wave: WAVE_TRI, arp_wave: WAVE_SINE, pad_wave: WAVE_SINE, combat_wave: WAVE_SAW, reverb_send_pct: 40u8, flags: TRK_FLAG_COMBAT_LAYER },
+    // 6: Castle Market (lively Bb major saw/harp bustling town)
+    TrackHeader { step_samples: 8000u32, base_gain: 0.24f32, mel_wave: WAVE_HARP, harm_wave: WAVE_FLUTE, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_TRI, combat_wave: WAVE_BRASS, reverb_send_pct: 14u8, flags: TRK_FLAG_PERCUSSION },
+    // 7: Temple of Time (solemn D minor cathedral choir + bell)
+    TrackHeader { step_samples: 20000u32, base_gain: 0.22f32, mel_wave: WAVE_BELL, harm_wave: WAVE_FLUTE, bass_wave: WAVE_SINE, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 48u8, flags: 0u8 },
+    // 8: Child / Mini Dungeons (eerie E Phrygian dripping bell + drone)
+    TrackHeader { step_samples: 13600u32, base_gain: 0.22f32, mel_wave: WAVE_BELL, harm_wave: WAVE_TRI, bass_wave: WAVE_SAW, arp_wave: WAVE_SINE, pad_wave: WAVE_TRI, combat_wave: WAVE_BRASS, reverb_send_pct: 38u8, flags: TRK_FLAG_COMBAT_LAYER },
+    // 9: Adult Temples (mysterious C# Dorian flute + saw drone)
+    TrackHeader { step_samples: 12000u32, base_gain: 0.23f32, mel_wave: WAVE_FLUTE, harm_wave: WAVE_BELL, bass_wave: WAVE_SAW, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 42u8, flags: TRK_FLAG_COMBAT_LAYER },
+    // 10: Combat Crossfade Layer (driving A minor ostinato + percussion)
+    TrackHeader { step_samples: 5800u32, base_gain: 0.26f32, mel_wave: WAVE_BRASS, harm_wave: WAVE_SAW, bass_wave: WAVE_SAW, arp_wave: WAVE_TRI, pad_wave: WAVE_TRI, combat_wave: WAVE_BRASS, reverb_send_pct: 16u8, flags: TRK_FLAG_PERCUSSION },
+    // 11: Miniboss (urgent D minor brass/saw rush)
+    TrackHeader { step_samples: 5200u32, base_gain: 0.26f32, mel_wave: WAVE_SAW, harm_wave: WAVE_BRASS, bass_wave: WAVE_SAW, arp_wave: WAVE_BELL, pad_wave: WAVE_TRI, combat_wave: WAVE_BRASS, reverb_send_pct: 18u8, flags: TRK_FLAG_PERCUSSION },
+    // 12: Major Boss (intense Eb minor tritone brass + frantic arp)
+    TrackHeader { step_samples: 4800u32, base_gain: 0.27f32, mel_wave: WAVE_BRASS, harm_wave: WAVE_SAW, bass_wave: WAVE_SAW, arp_wave: WAVE_SAW, pad_wave: WAVE_TRI, combat_wave: WAVE_BELL, reverb_send_pct: 22u8, flags: TRK_FLAG_PERCUSSION },
+    // 13: Ganondorf / Ganon Finale (cataclysmic B minor organ + bells)
+    TrackHeader { step_samples: 5400u32, base_gain: 0.28f32, mel_wave: WAVE_SAW, harm_wave: WAVE_BRASS, bass_wave: WAVE_SAW, arp_wave: WAVE_BELL, pad_wave: WAVE_SAW, combat_wave: WAVE_BELL, reverb_send_pct: 36u8, flags: TRK_FLAG_PERCUSSION },
+    // 14: Fanfare (celebratory rising major-9th flourish)
+    TrackHeader { step_samples: 6400u32, base_gain: 0.28f32, mel_wave: WAVE_BRASS, harm_wave: WAVE_BELL, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 28u8, flags: TRK_FLAG_FANFARE },
+    // 15: Ending Credits (warm F major hymn + soaring flute)
+    TrackHeader { step_samples: 12800u32, base_gain: 0.25f32, mel_wave: WAVE_FLUTE, harm_wave: WAVE_HARP, bass_wave: WAVE_TRI, arp_wave: WAVE_HARP, pad_wave: WAVE_SINE, combat_wave: WAVE_BRASS, reverb_send_pct: 34u8, flags: 0u8 },
+]
+
+// Voice 0: Lead Melody (16 tracks x 16 steps, 100% original clean-room compositions)
+const TRACK_MEL: [u8; 256] = [
+    // 0: Title (D Dorian calm rising-falling air)
+    62, 0, 69, 72, 74, 0, 72, 69, 65, 67, 69, 0, 64, 0, 62, 0,
+    // 1: File Select (F Lydian glistening music box)
+    77, 81, 83, 84, 83, 81, 79, 76, 77, 79, 81, 84, 88, 84, 81, 79,
+    // 2: Kokiri Forest (G major lively dance)
+    67, 71, 74, 76, 74, 71, 72, 74, 76, 79, 78, 76, 74, 71, 69, 67,
+    // 3: Lost Woods (F Dorian mischievous leap)
+    65, 68, 72, 0, 70, 68, 67, 65, 63, 65, 68, 72, 75, 72, 70, 0,
+    // 4: Hyrule Field Day (C Mixolydian heroic march)
+    60, 67, 70, 72, 74, 72, 70, 67, 65, 67, 72, 74, 76, 74, 72, 67,
+    // 5: Hyrule Field Night (A minor nocturnal whisper)
+    57, 0, 0, 64, 60, 0, 0, 59, 55, 0, 0, 62, 57, 0, 52, 0,
+    // 6: Castle Market (Bb major bustling folk tune)
+    70, 74, 77, 74, 75, 77, 79, 77, 74, 70, 72, 74, 75, 72, 70, 69,
+    // 7: Temple of Time (D minor sanctuary chant)
+    62, 0, 65, 0, 69, 0, 67, 0, 65, 0, 64, 0, 62, 0, 57, 0,
+    // 8: Child Dungeon (E Phrygian eerie drip)
+    64, 0, 65, 0, 64, 60, 59, 0, 64, 67, 65, 0, 60, 59, 57, 0,
+    // 9: Adult Temple (C# Dorian haunting echo)
+    61, 64, 68, 0, 71, 68, 66, 0, 64, 61, 63, 66, 68, 0, 61, 0,
+    // 10: Combat Layer (A minor fierce staccato)
+    69, 69, 72, 69, 74, 72, 71, 69, 67, 69, 72, 76, 75, 72, 71, 68,
+    // 11: Miniboss (D minor fast chromatic tension)
+    62, 65, 68, 69, 74, 73, 72, 69, 62, 67, 70, 74, 75, 74, 70, 69,
+    // 12: Major Boss (Eb minor tritone fury)
+    63, 63, 69, 66, 75, 74, 72, 69, 63, 66, 70, 75, 78, 75, 70, 69,
+    // 13: Ganon Finale (B minor cathedral organ terror)
+    59, 62, 66, 71, 70, 66, 62, 59, 60, 63, 67, 72, 71, 67, 66, 61,
+    // 14: Fanfare (D major ascending triumph)
+    62, 66, 69, 74, 78, 74, 81, 0, 86, 86, 86, 0, 0, 0, 0, 0,
+    // 15: Ending Credits (F major nostalgic hymn)
+    65, 69, 72, 77, 76, 74, 72, 69, 70, 72, 74, 77, 79, 77, 76, 72,
+]
+
+// Voice 1: Harmony / Counter-Melody
+const TRACK_HARM: [u8; 256] = [
+    // 0: Title
+    57, 0, 62, 65, 69, 0, 67, 62, 60, 62, 64, 0, 57, 0, 57, 0,
+    // 1: File Select
+    69, 72, 76, 77, 76, 72, 71, 69, 69, 72, 74, 76, 79, 76, 74, 71,
+    // 2: Kokiri Forest
+    62, 67, 69, 71, 69, 67, 69, 71, 72, 74, 72, 71, 69, 67, 64, 62,
+    // 3: Lost Woods
+    60, 63, 65, 0, 63, 60, 60, 58, 56, 58, 60, 63, 67, 63, 60, 0,
+    // 4: Hyrule Field Day
+    55, 60, 64, 67, 67, 64, 62, 60, 60, 62, 65, 67, 69, 67, 65, 60,
+    // 5: Hyrule Field Night
+    52, 0, 0, 57, 53, 0, 0, 52, 48, 0, 0, 55, 50, 0, 48, 0,
+    // 6: Castle Market
+    62, 65, 70, 65, 67, 70, 72, 70, 65, 62, 65, 67, 69, 65, 62, 62,
+    // 7: Temple of Time
+    57, 0, 57, 0, 62, 0, 60, 0, 57, 0, 55, 0, 57, 0, 50, 0,
+    // 8: Child Dungeon
+    52, 0, 53, 0, 52, 48, 47, 0, 52, 55, 53, 0, 48, 47, 45, 0,
+    // 9: Adult Temple
+    56, 59, 61, 0, 64, 61, 59, 0, 59, 56, 58, 59, 61, 0, 54, 0,
+    // 10: Combat Layer
+    64, 0, 67, 64, 69, 67, 65, 64, 62, 64, 67, 71, 69, 67, 65, 62,
+    // 11: Miniboss
+    57, 60, 62, 64, 69, 68, 67, 64, 57, 62, 65, 69, 70, 69, 65, 64,
+    // 12: Major Boss
+    58, 58, 63, 60, 69, 68, 66, 63, 58, 60, 64, 69, 72, 69, 64, 63,
+    // 13: Ganon Finale
+    54, 57, 59, 66, 64, 59, 57, 54, 55, 58, 60, 67, 66, 60, 59, 54,
+    // 14: Fanfare
+    57, 62, 66, 69, 74, 69, 74, 0, 78, 78, 78, 0, 0, 0, 0, 0,
+    // 15: Ending Credits
+    60, 65, 69, 72, 72, 69, 67, 65, 65, 67, 69, 72, 74, 72, 71, 67,
+]
+
+// Voice 2: Bassline
+const TRACK_BASS: [u8; 256] = [
+    // 0: Title
+    38, 0, 0, 0, 45, 0, 0, 0, 41, 0, 0, 0, 43, 0, 45, 0,
+    // 1: File Select
+    41, 0, 48, 0, 43, 0, 50, 0, 45, 0, 52, 0, 48, 0, 43, 0,
+    // 2: Kokiri Forest
+    43, 0, 50, 0, 48, 0, 47, 0, 45, 0, 48, 0, 50, 0, 43, 0,
+    // 3: Lost Woods
+    41, 48, 41, 0, 44, 48, 43, 41, 39, 46, 41, 48, 43, 46, 41, 0,
+    // 4: Hyrule Field Day
+    36, 36, 43, 43, 41, 41, 43, 46, 36, 36, 43, 43, 45, 43, 41, 36,
+    // 5: Hyrule Field Night
+    33, 0, 0, 0, 36, 0, 0, 0, 31, 0, 0, 0, 33, 0, 0, 0,
+    // 6: Castle Market
+    46, 0, 53, 0, 51, 0, 53, 0, 46, 0, 50, 0, 51, 0, 48, 46,
+    // 7: Temple of Time
+    38, 0, 0, 0, 38, 0, 0, 0, 41, 0, 0, 0, 40, 0, 33, 0,
+    // 8: Child Dungeon
+    28, 0, 29, 0, 28, 0, 0, 0, 28, 0, 31, 0, 29, 0, 28, 0,
+    // 9: Adult Temple
+    37, 0, 37, 0, 40, 0, 39, 0, 37, 0, 42, 0, 44, 0, 37, 0,
+    // 10: Combat Layer
+    33, 33, 33, 36, 38, 36, 35, 33, 31, 31, 33, 36, 40, 36, 35, 32,
+    // 11: Miniboss
+    38, 38, 38, 41, 44, 43, 41, 38, 38, 38, 43, 46, 45, 44, 43, 40,
+    // 12: Major Boss
+    39, 39, 45, 39, 39, 46, 45, 42, 39, 39, 42, 46, 48, 45, 42, 39,
+    // 13: Ganon Finale
+    35, 35, 35, 42, 41, 39, 38, 35, 36, 36, 36, 43, 42, 40, 38, 33,
+    // 14: Fanfare
+    38, 45, 50, 50, 50, 0, 45, 0, 50, 50, 50, 0, 0, 0, 0, 0,
+    // 15: Ending Credits
+    41, 0, 48, 0, 46, 0, 45, 0, 43, 0, 46, 0, 48, 0, 41, 0,
+]
+
+// Voice 3: Arpeggio / Harp
+const TRACK_ARP: [u8; 256] = [
+    // 0: Title
+    50, 57, 62, 65, 52, 57, 64, 67, 53, 57, 60, 65, 55, 62, 57, 64,
+    // 1: File Select
+    65, 69, 72, 77, 67, 71, 74, 79, 69, 72, 76, 81, 65, 72, 77, 81,
+    // 2: Kokiri Forest
+    55, 59, 62, 67, 60, 64, 67, 72, 57, 60, 64, 69, 62, 66, 69, 67,
+    // 3: Lost Woods
+    53, 56, 60, 65, 55, 58, 63, 67, 56, 60, 63, 68, 53, 60, 65, 60,
+    // 4: Hyrule Field Day
+    48, 55, 60, 64, 53, 57, 60, 65, 55, 59, 62, 67, 48, 55, 60, 67,
+    // 5: Hyrule Field Night
+    45, 52, 0, 60, 48, 55, 0, 59, 43, 50, 0, 55, 45, 52, 0, 57,
+    // 6: Castle Market
+    58, 62, 65, 70, 63, 67, 70, 75, 60, 63, 67, 72, 65, 69, 72, 70,
+    // 7: Temple of Time
+    50, 53, 57, 62, 50, 57, 62, 65, 53, 57, 60, 65, 52, 57, 64, 57,
+    // 8: Child Dungeon
+    40, 44, 47, 52, 41, 45, 48, 53, 40, 43, 47, 52, 45, 48, 52, 47,
+    // 9: Adult Temple
+    49, 52, 56, 61, 52, 56, 59, 64, 54, 57, 61, 66, 49, 56, 61, 56,
+    // 10: Combat Layer
+    45, 52, 57, 60, 50, 53, 57, 62, 43, 50, 55, 59, 48, 52, 55, 60,
+    // 11: Miniboss
+    50, 56, 62, 57, 50, 53, 58, 62, 50, 55, 61, 64, 50, 56, 62, 65,
+    // 12: Major Boss
+    51, 57, 63, 58, 51, 54, 60, 63, 51, 57, 60, 66, 51, 58, 63, 69,
+    // 13: Ganon Finale
+    47, 54, 59, 62, 48, 55, 60, 63, 50, 57, 62, 66, 46, 53, 58, 61,
+    // 14: Fanfare
+    50, 54, 57, 62, 66, 69, 74, 78, 74, 78, 81, 0, 0, 0, 0, 0,
+    // 15: Ending Credits
+    53, 57, 60, 65, 58, 62, 65, 70, 55, 58, 62, 67, 60, 64, 67, 72,
+]
+
+// Voice 4 & 5: Warm Stereo Pad Root & Fifth
+const TRACK_PAD_A: [u8; 16] = [50, 53, 55, 53, 48, 45, 58, 50, 40, 49, 45, 50, 51, 47, 50, 53]
+const TRACK_PAD_B: [u8; 16] = [57, 60, 62, 60, 55, 52, 65, 57, 47, 56, 52, 57, 58, 54, 57, 60]
+
+// Voice 6 & 7: Enemy-Proximity Combat Ostinato & Brass Stab Notes (crossfaded cleanly!)
+const COMBAT_OSTINATO: [u8; 16] = [45, 45, 48, 45, 50, 48, 47, 45, 43, 45, 48, 52, 51, 48, 47, 44]
+const COMBAT_BRASS_HIT: [u8; 16] = [57, 0, 0, 60, 0, 0, 59, 0, 55, 0, 60, 0, 64, 0, 62, 0]
+
+// 47 Clean-Room Spatial 3D SFX Cues (0..=46)
+const SFX_CUES: [SfxCueDesc; 47] = [
+    // 0: SFX_SWORD_SLASH
+    SfxCueDesc { freq_hz: 680.0f32, slide_hz: -420.0f32, gain: 0.24f32, duration_samples: 4200u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_TRI, priority: 2u8, flags: 0u8, max_dist_dm: 180u16, pad0: 0u16 },
+    // 1: SFX_SWORD_HIT
+    SfxCueDesc { freq_hz: 320.0f32, slide_hz: -190.0f32, gain: 0.30f32, duration_samples: 3600u32, wave_id: WAVE_SAW, secondary_wave: WAVE_NOISE, priority: 3u8, flags: 0u8, max_dist_dm: 220u16, pad0: 0u16 },
+    // 2: SFX_SWORD_SPIN
+    SfxCueDesc { freq_hz: 440.0f32, slide_hz: 720.0f32, gain: 0.28f32, duration_samples: 9600u32, wave_id: WAVE_SAW, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_VIBRATO, max_dist_dm: 240u16, pad0: 0u16 },
+    // 3: SFX_SWORD_CLANK
+    SfxCueDesc { freq_hz: 1580.0f32, slide_hz: -180.0f32, gain: 0.26f32, duration_samples: 4800u32, wave_id: WAVE_BELL, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 200u16, pad0: 0u16 },
+    // 4: SFX_SHIELD_BLOCK
+    SfxCueDesc { freq_hz: 210.0f32, slide_hz: -95.0f32, gain: 0.26f32, duration_samples: 2800u32, wave_id: WAVE_TRI, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 180u16, pad0: 0u16 },
+    // 5: SFX_SHIELD_BURN
+    SfxCueDesc { freq_hz: 520.0f32, slide_hz: -260.0f32, gain: 0.25f32, duration_samples: 11000u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_SAW, priority: 2u8, flags: SFXF_PULSE_GATE, max_dist_dm: 220u16, pad0: 0u16 },
+    // 6: SFX_SHIELD_ABSORB
+    SfxCueDesc { freq_hz: 620.0f32, slide_hz: 680.0f32, gain: 0.24f32, duration_samples: 8200u32, wave_id: WAVE_BELL, secondary_wave: WAVE_FLUTE, priority: 2u8, flags: SFXF_VIBRATO, max_dist_dm: 220u16, pad0: 0u16 },
+    // 7: SFX_ARROW_SHOOT
+    SfxCueDesc { freq_hz: 960.0f32, slide_hz: -620.0f32, gain: 0.22f32, duration_samples: 3600u32, wave_id: WAVE_HARP, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 240u16, pad0: 0u16 },
+    // 8: SFX_ARROW_HIT
+    SfxCueDesc { freq_hz: 380.0f32, slide_hz: -210.0f32, gain: 0.24f32, duration_samples: 2400u32, wave_id: WAVE_TRI, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 240u16, pad0: 0u16 },
+    // 9: SFX_BOMB_FUSE
+    SfxCueDesc { freq_hz: 2400.0f32, slide_hz: -400.0f32, gain: 0.14f32, duration_samples: 7200u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_BELL, priority: 1u8, flags: SFXF_PULSE_GATE, max_dist_dm: 200u16, pad0: 0u16 },
+    // 10: SFX_BOMB_EXPLODE
+    SfxCueDesc { freq_hz: 118.0f32, slide_hz: -78.0f32, gain: 0.42f32, duration_samples: 18000u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_SAW, priority: 3u8, flags: 0u8, max_dist_dm: 400u16, pad0: 0u16 },
+    // 11: SFX_HOOKSHOT_FIRE
+    SfxCueDesc { freq_hz: 820.0f32, slide_hz: 320.0f32, gain: 0.22f32, duration_samples: 5200u32, wave_id: WAVE_SAW, secondary_wave: WAVE_NOISE, priority: 2u8, flags: SFXF_PULSE_GATE, max_dist_dm: 240u16, pad0: 0u16 },
+    // 12: SFX_HOOKSHOT_LATCH
+    SfxCueDesc { freq_hz: 1240.0f32, slide_hz: -140.0f32, gain: 0.25f32, duration_samples: 3400u32, wave_id: WAVE_BELL, secondary_wave: WAVE_SAW, priority: 2u8, flags: 0u8, max_dist_dm: 240u16, pad0: 0u16 },
+    // 13: SFX_BOOMERANG
+    SfxCueDesc { freq_hz: 460.0f32, slide_hz: 80.0f32, gain: 0.18f32, duration_samples: 6400u32, wave_id: WAVE_FLUTE, secondary_wave: WAVE_NOISE, priority: 1u8, flags: SFXF_VIBRATO | SFXF_PULSE_GATE, max_dist_dm: 220u16, pad0: 0u16 },
+    // 14: SFX_FOOTSTEP
+    SfxCueDesc { freq_hz: 165.0f32, slide_hz: -85.0f32, gain: 0.14f32, duration_samples: 1400u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_TRI, priority: 0u8, flags: 0u8, max_dist_dm: 140u16, pad0: 0u16 },
+    // 15: SFX_ROLL
+    SfxCueDesc { freq_hz: 240.0f32, slide_hz: -120.0f32, gain: 0.20f32, duration_samples: 4400u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_TRI, priority: 1u8, flags: 0u8, max_dist_dm: 160u16, pad0: 0u16 },
+    // 16: SFX_BONK
+    SfxCueDesc { freq_hz: 190.0f32, slide_hz: -110.0f32, gain: 0.28f32, duration_samples: 3200u32, wave_id: WAVE_TRI, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 180u16, pad0: 0u16 },
+    // 17: SFX_JUMP
+    SfxCueDesc { freq_hz: 280.0f32, slide_hz: 240.0f32, gain: 0.18f32, duration_samples: 2800u32, wave_id: WAVE_TRI, secondary_wave: WAVE_SINE, priority: 1u8, flags: 0u8, max_dist_dm: 160u16, pad0: 0u16 },
+    // 18: SFX_LAND
+    SfxCueDesc { freq_hz: 135.0f32, slide_hz: -65.0f32, gain: 0.22f32, duration_samples: 2400u32, wave_id: WAVE_SINE, secondary_wave: WAVE_NOISE, priority: 1u8, flags: 0u8, max_dist_dm: 180u16, pad0: 0u16 },
+    // 19: SFX_SPLASH
+    SfxCueDesc { freq_hz: 720.0f32, slide_hz: -480.0f32, gain: 0.26f32, duration_samples: 7200u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_SINE, priority: 2u8, flags: 0u8, max_dist_dm: 260u16, pad0: 0u16 },
+    // 20: SFX_DIVE
+    SfxCueDesc { freq_hz: 420.0f32, slide_hz: -260.0f32, gain: 0.24f32, duration_samples: 6200u32, wave_id: WAVE_SINE, secondary_wave: WAVE_FLUTE, priority: 2u8, flags: SFXF_VIBRATO, max_dist_dm: 200u16, pad0: 0u16 },
+    // 21: SFX_RUPEE_PICKUP
+    SfxCueDesc { freq_hz: 987.77f32, slide_hz: 0.0f32, gain: 0.22f32, duration_samples: 4200u32, wave_id: WAVE_BELL, secondary_wave: WAVE_SINE, priority: 2u8, flags: SFXF_TWO_UP, max_dist_dm: 160u16, pad0: 0u16 },
+    // 22: SFX_HEART_PICKUP
+    SfxCueDesc { freq_hz: 783.99f32, slide_hz: 196.0f32, gain: 0.20f32, duration_samples: 4800u32, wave_id: WAVE_FLUTE, secondary_wave: WAVE_BELL, priority: 2u8, flags: SFXF_TWO_UP, max_dist_dm: 160u16, pad0: 0u16 },
+    // 23: SFX_ITEM_PICKUP
+    SfxCueDesc { freq_hz: 659.26f32, slide_hz: 0.0f32, gain: 0.26f32, duration_samples: 12000u32, wave_id: WAVE_HARP, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 180u16, pad0: 0u16 },
+    // 24: SFX_CHEST_OPEN
+    SfxCueDesc { freq_hz: 293.66f32, slide_hz: 146.8f32, gain: 0.26f32, duration_samples: 14000u32, wave_id: WAVE_BRASS, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 220u16, pad0: 0u16 },
+    // 25: SFX_DOOR_OPEN
+    SfxCueDesc { freq_hz: 110.0f32, slide_hz: -30.0f32, gain: 0.26f32, duration_samples: 11000u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_SAW, priority: 2u8, flags: 0u8, max_dist_dm: 260u16, pad0: 0u16 },
+    // 26: SFX_DOOR_UNLOCK
+    SfxCueDesc { freq_hz: 880.0f32, slide_hz: 0.0f32, gain: 0.24f32, duration_samples: 5600u32, wave_id: WAVE_BELL, secondary_wave: WAVE_TRI, priority: 2u8, flags: SFXF_TWO_UP, max_dist_dm: 240u16, pad0: 0u16 },
+    // 27: SFX_SWITCH_PRESS
+    SfxCueDesc { freq_hz: 392.0f32, slide_hz: -140.0f32, gain: 0.24f32, duration_samples: 2800u32, wave_id: WAVE_TRI, secondary_wave: WAVE_BELL, priority: 2u8, flags: 0u8, max_dist_dm: 220u16, pad0: 0u16 },
+    // 28: SFX_SECRET_CHIME (100% original ascending D-F-B-E sparkle)
+    SfxCueDesc { freq_hz: 587.33f32, slide_hz: 0.0f32, gain: 0.26f32, duration_samples: 14400u32, wave_id: WAVE_BELL, secondary_wave: WAVE_HARP, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 260u16, pad0: 0u16 },
+    // 29: SFX_NAVI_CHIME
+    SfxCueDesc { freq_hz: 1318.51f32, slide_hz: 110.0f32, gain: 0.20f32, duration_samples: 5200u32, wave_id: WAVE_BELL, secondary_wave: WAVE_FLUTE, priority: 2u8, flags: SFXF_TWO_UP | SFXF_VIBRATO, max_dist_dm: 200u16, pad0: 0u16 },
+    // 30: SFX_EPONA_GALLOP
+    SfxCueDesc { freq_hz: 140.0f32, slide_hz: -70.0f32, gain: 0.22f32, duration_samples: 3600u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_TRI, priority: 1u8, flags: SFXF_PULSE_GATE, max_dist_dm: 240u16, pad0: 0u16 },
+    // 31: SFX_EPONA_NEIGH
+    SfxCueDesc { freq_hz: 760.0f32, slide_hz: -310.0f32, gain: 0.24f32, duration_samples: 9600u32, wave_id: WAVE_BRASS, secondary_wave: WAVE_FLUTE, priority: 2u8, flags: SFXF_VIBRATO, max_dist_dm: 320u16, pad0: 0u16 },
+    // 32: SFX_EPONA_CARROT
+    SfxCueDesc { freq_hz: 523.25f32, slide_hz: 260.0f32, gain: 0.20f32, duration_samples: 3400u32, wave_id: WAVE_TRI, secondary_wave: WAVE_HARP, priority: 1u8, flags: SFXF_TWO_UP, max_dist_dm: 200u16, pad0: 0u16 },
+    // 33: SFX_ENEMY_HURT
+    SfxCueDesc { freq_hz: 300.0f32, slide_hz: -140.0f32, gain: 0.26f32, duration_samples: 3800u32, wave_id: WAVE_SAW, secondary_wave: WAVE_NOISE, priority: 2u8, flags: 0u8, max_dist_dm: 260u16, pad0: 0u16 },
+    // 34: SFX_ENEMY_DIE
+    SfxCueDesc { freq_hz: 440.0f32, slide_hz: -340.0f32, gain: 0.30f32, duration_samples: 9200u32, wave_id: WAVE_SAW, secondary_wave: WAVE_NOISE, priority: 3u8, flags: 0u8, max_dist_dm: 300u16, pad0: 0u16 },
+    // 35: SFX_BOSS_ROAR
+    SfxCueDesc { freq_hz: 112.0f32, slide_hz: -38.0f32, gain: 0.36f32, duration_samples: 18000u32, wave_id: WAVE_SAW, secondary_wave: WAVE_NOISE, priority: 3u8, flags: SFXF_VIBRATO, max_dist_dm: 420u16, pad0: 0u16 },
+    // 36: SFX_BOSS_VOLLEY
+    SfxCueDesc { freq_hz: 660.0f32, slide_hz: 280.0f32, gain: 0.26f32, duration_samples: 5800u32, wave_id: WAVE_BRASS, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_VIBRATO, max_dist_dm: 360u16, pad0: 0u16 },
+    // 37: SFX_BOSS_DEFEAT
+    SfxCueDesc { freq_hz: 146.83f32, slide_hz: -96.0f32, gain: 0.38f32, duration_samples: 24000u32, wave_id: WAVE_NOISE, secondary_wave: WAVE_BRASS, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 480u16, pad0: 0u16 },
+    // 38: SFX_PAUSE_OPEN
+    SfxCueDesc { freq_hz: 523.25f32, slide_hz: 0.0f32, gain: 0.22f32, duration_samples: 4400u32, wave_id: WAVE_FLUTE, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_TWO_UP, max_dist_dm: 400u16, pad0: 0u16 },
+    // 39: SFX_PAUSE_CLOSE
+    SfxCueDesc { freq_hz: 659.26f32, slide_hz: 0.0f32, gain: 0.20f32, duration_samples: 4400u32, wave_id: WAVE_FLUTE, secondary_wave: WAVE_SINE, priority: 3u8, flags: SFXF_TWO_DN, max_dist_dm: 400u16, pad0: 0u16 },
+    // 40: SFX_PAUSE_CURSOR
+    SfxCueDesc { freq_hz: 880.0f32, slide_hz: 60.0f32, gain: 0.16f32, duration_samples: 1800u32, wave_id: WAVE_TRI, secondary_wave: WAVE_SINE, priority: 2u8, flags: 0u8, max_dist_dm: 400u16, pad0: 0u16 },
+    // 41: SFX_LINK_HURT
+    SfxCueDesc { freq_hz: 260.0f32, slide_hz: -130.0f32, gain: 0.30f32, duration_samples: 5200u32, wave_id: WAVE_SAW, secondary_wave: WAVE_TRI, priority: 3u8, flags: 0u8, max_dist_dm: 400u16, pad0: 0u16 },
+    // 42: SFX_LINK_DEATH
+    SfxCueDesc { freq_hz: 329.63f32, slide_hz: -220.0f32, gain: 0.32f32, duration_samples: 20000u32, wave_id: WAVE_BRASS, secondary_wave: WAVE_SINE, priority: 3u8, flags: SFXF_TWO_DN, max_dist_dm: 400u16, pad0: 0u16 },
+    // 43: SFX_FAIRY_REVIVE
+    SfxCueDesc { freq_hz: 783.99f32, slide_hz: 320.0f32, gain: 0.26f32, duration_samples: 14000u32, wave_id: WAVE_BELL, secondary_wave: WAVE_FLUTE, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 400u16, pad0: 0u16 },
+    // 44: SFX_OCARINA_CONFIRM
+    SfxCueDesc { freq_hz: 587.33f32, slide_hz: 0.0f32, gain: 0.28f32, duration_samples: 11200u32, wave_id: WAVE_FLUTE, secondary_wave: WAVE_BELL, priority: 3u8, flags: SFXF_CHORD_BELL, max_dist_dm: 400u16, pad0: 0u16 },
+    // 45: SFX_TIME_SKIP
+    SfxCueDesc { freq_hz: 440.0f32, slide_hz: 440.0f32, gain: 0.28f32, duration_samples: 22000u32, wave_id: WAVE_BELL, secondary_wave: WAVE_HARP, priority: 3u8, flags: SFXF_CHORD_BELL | SFXF_VIBRATO, max_dist_dm: 400u16, pad0: 0u16 },
+    // 46: SFX_TOWER_ALARM
+    SfxCueDesc { freq_hz: 520.0f32, slide_hz: -120.0f32, gain: 0.24f32, duration_samples: 9600u32, wave_id: WAVE_BRASS, secondary_wave: WAVE_SAW, priority: 2u8, flags: SFXF_PULSE_GATE, max_dist_dm: 400u16, pad0: 0u16 },
+]
+
+pub fn audio_track_header(track_id: u8) -> TrackHeader {
+    let idx = if track_id < TRACK_COUNT { track_id.to_u64() } else { 0u64 }
+    TRACK_HEADERS[idx]
+}
+
+pub fn audio_track_step_notes(track_id: u8, step: u16) -> (u8, u8, u8, u8, u8, u8, u8, u8) {
+    let t = if track_id < TRACK_COUNT { track_id.to_u64() } else { 0u64 }
+    let s = (step & 15u16).to_u64()
+    let idx = t * 16u64 + s
+    (
+        TRACK_MEL[idx],
+        TRACK_HARM[idx],
+        TRACK_BASS[idx],
+        TRACK_ARP[idx],
+        TRACK_PAD_A[t],
+        TRACK_PAD_B[t],
+        COMBAT_OSTINATO[s],
+        COMBAT_BRASS_HIT[s],
+    )
+}
+
+pub fn audio_sfx_desc(cue_id: u8) -> SfxCueDesc {
+    let idx = if cue_id < SFX_CUE_COUNT { cue_id.to_u64() } else { 0u64 }
+    SFX_CUES[idx]
+}
+
+// Audio track context flags (prevents bool-parameter transposition)
+pub const ATRK_NIGHT: u8 = 0x01u8
+pub const ATRK_BOSS: u8 = 0x02u8
+pub const ATRK_MINIBOSS: u8 = 0x04u8
+
+// Select canonical music track from live game state
+pub fn audio_select_track(
+    mode: GameMode,
+    zone_id: u16,
+    era: u8,
+    boss_id: u8,
+    track_flags: u8,
+) -> u8 {
+    let is_night = (track_flags & ATRK_NIGHT) != 0u8
+    let boss_active = (track_flags & ATRK_BOSS) != 0u8
+    let miniboss_active = (track_flags & ATRK_MINIBOSS) != 0u8
+    match mode {
+        .Title => return TRACK_TITLE
+        .FileSelect => return TRACK_FILE_SELECT
+        .VictoryCredits => return TRACK_ENDING_CREDITS
+        .GameOver => return TRACK_HYRULE_FIELD_NIGHT
+        _ => {}
+    }
+    if boss_active {
+        if boss_id == BOSS_GANONDORF || boss_id == BOSS_GANON {
+            return TRACK_GANON_FINALE
+        }
+        return TRACK_MAJOR_BOSS
+    }
+    if miniboss_active {
+        return TRACK_MINIBOSS
+    }
+    match zone_id {
+        0u16 => TRACK_KOKIRI_FOREST
+        1u16 => TRACK_LOST_WOODS
+        2u16 => TRACK_LOST_WOODS
+        3u16 => if is_night { TRACK_HYRULE_FIELD_NIGHT } else { TRACK_HYRULE_FIELD_DAY }
+        4u16 => TRACK_HYRULE_FIELD_DAY
+        5u16 => if era == ERA_ADULT { TRACK_ADULT_TEMPLE } else { TRACK_CASTLE_MARKET }
+        6u16 => TRACK_TEMPLE_OF_TIME
+        7u16 => if era == ERA_ADULT { TRACK_GANON_FINALE } else { TRACK_CASTLE_MARKET }
+        8u16 => TRACK_CASTLE_MARKET
+        9u16 => TRACK_HYRULE_FIELD_NIGHT
+        10u16 => TRACK_HYRULE_FIELD_DAY
+        11u16 => TRACK_CASTLE_MARKET
+        12u16 => TRACK_ADULT_TEMPLE
+        13u16 => TRACK_KOKIRI_FOREST
+        14u16 => TRACK_TEMPLE_OF_TIME
+        15u16 => TRACK_TEMPLE_OF_TIME
+        16u16 => if is_night { TRACK_HYRULE_FIELD_NIGHT } else { TRACK_HYRULE_FIELD_DAY }
+        17u16 => TRACK_HYRULE_FIELD_DAY
+        18u16 => TRACK_MINIBOSS
+        19u16 => TRACK_HYRULE_FIELD_NIGHT
+        20u16 => TRACK_TEMPLE_OF_TIME
+        21u16 => TRACK_CHILD_DUNGEON
+        22u16 => TRACK_CHILD_DUNGEON
+        23u16 => TRACK_CHILD_DUNGEON
+        24u16 => TRACK_CHILD_DUNGEON
+        25u16 => TRACK_CHILD_DUNGEON
+        32u16 => TRACK_GANON_FINALE
+        _ => TRACK_ADULT_TEMPLE
+    }
+}
+
+// Compute smooth enemy-proximity combat crossfade target (0.0 ..= 1.0)
+pub fn audio_compute_combat_target(g: GameState) -> f32 {
+    if !(g.mode is .Playing) {
+        return 0.0f32
+    }
+    if g.boss.active {
+        return 1.0f32
+    }
+    let min_d2: f32 = 10000.0f32
+    let i: u64 = 0u64
+    let n = g.enemies.len()
+    while i < n {
+        let e = g.enemies[i]
+        if e.active && e.hp > 0u16 {
+            let dx = e.pos.x - g.player.pos.x
+            let dz = e.pos.z - g.player.pos.z
+            let d2 = dx * dx + dz * dz
+            if d2 < min_d2 {
+                min_d2 = d2
+            }
+        }
+        i += 1u64
+    }
+    // Full combat crossfade within 4m (d2 <= 16), fades to 0 by 14m (d2 >= 196)
+    if min_d2 >= 196.0f32 {
+        0.0f32
+    } else if min_d2 <= 16.0f32 {
+        1.0f32
+    } else {
+        let d = std.f32.sqrt(min_d2)
+        std.f32.clamp((14.0f32 - d) * 0.10f32, 0.0f32, 1.0f32)
+    }
+}

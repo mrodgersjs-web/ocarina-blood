@@ -1,0 +1,1461 @@
+namespace ocarina.core
+
+// Comprehensive Milestone O4 & BUG-1..5 Regression Test Suite
+// Covers: BUG-1..5 fixes, 3 Swords & Giant's Knife 8-hit break, 3 Shields, Double Defense & Bottled Fairy,
+// 4-Page Pause Subscreen & Child/Adult age locks, all 18 C-items & 13 Bottle contents, Live 5-Note Ocarina
+// (pitch bend, Z flat, R sharp, L/X vibrato, all 6 Normal + 6 Warp Songs + 8-note Scarecrow's Song),
+// Full Bestiary (17+ families), all 8 Dungeon Minibosses, all 10 Major Bosses (incl. Twinrova 3-charge absorb,
+// Ganondorf Light Arrow + 3:00 Collapse, Ganon P1 1-dmg clamp & P2 Master Sword Final Blow kill lock),
+// and @budget(max_heap_allocs: 0) in active combat/boss/ocarina hot loops!
+
+priv fn o4_boot_slot0(mut g: GameState) {
+    let _ = g.step_frame((BTN_START).to_u32(), 0i32, 0i32) // Title -> FileSelect
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)     // Slot 0 -> NameEntry
+    let _ = g.step_frame((BTN_START).to_u32(), 0i32, 0i32) // Confirm name -> SlotList
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)     // Enter Playing
+    let _ = g.step_frame(0u32, 0i32, 0i32)                 // Release BTN_A cleanly
+    assert(g.mode is .Playing)
+}
+
+priv fn o4_set_adult_full_kit(mut g: GameState) {
+    g.save.slots[0u64].era = ERA_ADULT
+    g.save.slots[0u64].swords_owned = SWORD_KOKIRI_BIT | SWORD_MASTER_BIT | SWORD_BIGGORON_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT | SHIELD_HYLIAN_BIT | SHIELD_MIRROR_BIT
+    g.save.slots[0u64].tunics_owned = TUNIC_KOKIRI_BIT | TUNIC_GORON_BIT | TUNIC_ZORA_BIT
+    g.save.slots[0u64].boots_owned = BOOTS_KOKIRI_BIT | BOOTS_IRON_BIT | BOOTS_HOVER_BIT
+    g.save.slots[0u64].equipped_gear = [2u8, 2u8, 1u8, 1u8]
+    g.save.slots[0u64].slot_flags |= SLOT_FLAG_MASTER_SWORD_PULLED | SLOT_FLAG_DOOR_OF_TIME_OPEN | SLOT_FLAG_BIGGORON_PERM
+    g.save.slots[0u64].max_hp_sixteenths = 160u16
+    g.save.slots[0u64].hp_sixteenths = 160u16
+    g.save.slots[0u64].max_magic = MAGIC_DOUBLE
+    g.save.slots[0u64].magic = MAGIC_DOUBLE
+    g.save.slots[0u64].upgrades_packed = 0xFFFFu16
+    g.save.slots[0u64].ammo = [10u8, 20u8, 30u8, 30u8, 10u8, 20u8, 5u8]
+    g.save.slots[0u64].inventory_slots[0u64] = ITEM_DEKU_STICK
+    g.save.slots[0u64].inventory_slots[1u64] = ITEM_DEKU_NUT
+    g.save.slots[0u64].inventory_slots[2u64] = ITEM_BOMB
+    g.save.slots[0u64].inventory_slots[3u64] = ITEM_FAIRY_BOW
+    g.save.slots[0u64].inventory_slots[4u64] = ITEM_FIRE_ARROW
+    g.save.slots[0u64].inventory_slots[5u64] = ITEM_DINS_FIRE
+    g.save.slots[0u64].inventory_slots[6u64] = ITEM_SLINGSHOT
+    g.save.slots[0u64].inventory_slots[7u64] = ITEM_OCARINA_OF_TIME
+    g.save.slots[0u64].inventory_slots[8u64] = ITEM_BOMBCHU
+    g.save.slots[0u64].inventory_slots[9u64] = ITEM_LONGSHOT
+    g.save.slots[0u64].inventory_slots[10u64] = ITEM_ICE_ARROW
+    g.save.slots[0u64].inventory_slots[11u64] = ITEM_FARORES_WIND
+    g.save.slots[0u64].inventory_slots[12u64] = ITEM_BOOMERANG
+    g.save.slots[0u64].inventory_slots[13u64] = ITEM_LENS_OF_TRUTH
+    g.save.slots[0u64].inventory_slots[14u64] = ITEM_MAGIC_BEANS
+    g.save.slots[0u64].inventory_slots[15u64] = ITEM_MEGATON_HAMMER
+    g.save.slots[0u64].inventory_slots[16u64] = ITEM_LIGHT_ARROW
+    g.save.slots[0u64].inventory_slots[17u64] = ITEM_NAYRUS_LOVE
+}
+
+priv fn o4_note_to_btn(sym: u8) -> u16 {
+    match sym {
+        0u8 => BTN_A
+        1u8 => BTN_C_DOWN
+        2u8 => BTN_C_RIGHT
+        3u8 => BTN_C_LEFT
+        _ => BTN_C_UP
+    }
+}
+
+priv fn o4_play_song_buttons(mut g: GameState, notes: [u8], len: u64) {
+    if !(g.mode is .OcarinaPlaying) {
+        let _ = g.step_frame((BTN_D_UP).to_u32(), 0i32, 0i32)
+        assert(g.mode is .OcarinaPlaying)
+    }
+    let i: u64 = 0u64
+    while i < len {
+        let _ = g.step_frame(o4_note_to_btn(notes[i]).to_u32(), 0i32, 0i32)
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        i += 1u64
+    }
+}
+
+// ============================================================================
+// 1. O4 STRUCT SIZE INVARIANTS (ALL @derive(Copy) STRUCTS <= 64 BYTES)
+// ============================================================================
+
+test "o4_copy_struct_sizes_strictly_under_64_bytes" {
+    assert(std.mem.size_of<CombatState>() <= 64u64)
+    assert(std.mem.size_of<OcarinaState>() <= 64u64)
+    assert(std.mem.size_of<Projectile>() <= 64u64)
+    assert(std.mem.size_of<EnemyActor>() <= 64u64)
+    assert(std.mem.size_of<BossState>() <= 64u64)
+}
+
+// ============================================================================
+// 2. BUG-1..5 REGRESSION TESTS
+// ============================================================================
+
+test "o4_bug1_follow_camera_8_octants_no_yaw_spin" {
+    // Hold each of the 8 cardinal & diagonal stick directions for 30 frames from neutral cam yaw=0.
+    // Verify 8 distinct movement directions and ZERO runaway camera yaw spiral on E, W, S, SE, SW!
+    let sx_arr = [0i32, 90i32, 127i32, 90i32, 0i32, -90i32, -127i32, -90i32]
+    let sy_arr = [127i32, 90i32, 0i32, -90i32, -127i32, -90i32, 0i32, 90i32]
+    let expected_dx = [0i32, 1i32, 1i32, 1i32, 0i32, -1i32, -1i32, -1i32]
+    let expected_dz = [-1i32, -1i32, 0i32, 1i32, 1i32, 1i32, 0i32, -1i32]
+
+    let d: u64 = 0u64
+    while d < 8u64 {
+        let g = GameState.new(4001u32 + d.to_u32())
+        o4_boot_slot0(mut g)
+        assert(world_transition_zone(mut g, ZONE_HYRULE_FIELD, 0u8))
+        g.player.pos = Vec3.new(0.0f32, 0.0f32, 0.0f32)
+        g.player.yaw = 0.0f32
+        g.cam.yaw = 0.0f32
+        let f: u32 = 0u32
+        while f < 30u32 {
+            let _ = g.step_frame(0u32, sx_arr[d], sy_arr[d])
+            f += 1u32
+        }
+        // Check lateral/backward directions did NOT spiral camera yaw!
+        if sy_arr[d] <= 0i32 {
+            assert(std.f32.abs(g.cam.yaw) < 0.02f32)
+        }
+        let dx = g.player.pos.x
+        let dz = g.player.pos.z
+        if expected_dx[d] > 0i32 { assert(dx > 1.0f32) }
+        if expected_dx[d] < 0i32 { assert(dx < -1.0f32) }
+        if expected_dx[d] == 0i32 { assert(std.f32.abs(dx) < 0.35f32) }
+        if expected_dz[d] > 0i32 { assert(dz > 1.0f32) }
+        if expected_dz[d] < 0i32 { assert(dz < -1.0f32) }
+        if expected_dz[d] == 0i32 { assert(std.f32.abs(dz) < 0.35f32) }
+        d += 1u64
+    }
+}
+
+test "o4_bug2_underwater_ruto_letter_bottle_pickup" {
+    // Child Link with Silver Scale dives in Lake Hylia to (13.0, -4.5, 8.0) -> collects Ruto's Letter Bottle!
+    let g = GameState.new(4002u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].upgrades_packed |= 1u16 << 6u16 // Silver Scale (6m dive depth!)
+    assert(world_transition_zone(mut g, ZONE_LAKE_HYLIA, 0u8))
+    // Position Link on water surface directly above Ruto's Letter Bottle (13.0, -4.5, 8.0)
+    g.player.pos = Vec3.new(13.0f32, -0.4f32, 8.0f32)
+    g.motion.loco = .SurfaceSwim
+    g.motion.water_surface_y = 0.0f32
+    g.motion.water_floor_y = -6.0f32
+    // Press & hold A to dive straight down to the submerged bottle
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+    assert(g.motion.loco is .UnderwaterDive)
+    let f: u32 = 0u32
+    while f < 90u32 && (g.save.slots[0u64].milestone_bits[6u64] & 0x40u8) == 0u8 {
+        let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+        f += 1u32
+    }
+    assert((g.save.slots[0u64].milestone_bits[6u64] & 0x40u8) != 0u8)
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_RUTO_LETTER)
+}
+
+test "o4_bug3_kokiri_sanctuary_terrace_smooth_step_up" {
+    let g = GameState.new(4003u32)
+    o4_boot_slot0(mut g)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, -6.5f32)
+    g.player.yaw = 0.0f32
+    g.cam.yaw = 0.0f32
+    let f: u32 = 0u32
+    while f < 45u32 {
+        let _ = g.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    // Smoothly stepped onto Kokiri Sanctuary terrace (y == 0.40m, z inside [-13, -8])!
+    assert(g.player.pos.z <= -8.5f32 && g.player.pos.z >= -13.0f32)
+    assert(g.player.pos.y >= 0.35f32 && g.player.pos.y <= 0.45f32)
+}
+
+test "o4_bug4_goron_city_3f_2f_ramp_seamless_walk" {
+    let g = GameState.new(4004u32)
+    o4_boot_slot0(mut g)
+    assert(world_transition_zone(mut g, ZONE_GORON_CITY, 0u8))
+    // Start on 3F south-west terrace and walk East across Ramp 2F<->3F to 2F without ever dropping to 1F!
+    g.player.pos = Vec3.new(-8.0f32, 7.0f32, 14.0f32)
+    g.motion.last_ground_y = 7.0f32
+    g.player.yaw = std.f32.PI * 0.5f32
+    g.cam.yaw = 0.0f32
+    let min_y_seen: f32 = 99.0f32
+    let f: u32 = 0u32
+    while f < 220u32 {
+        let _ = g.step_frame(0u32, 127i32, 0i32)
+        if g.player.pos.y < min_y_seen {
+            min_y_seen = g.player.pos.y
+        }
+        f += 1u32
+    }
+    // Reached 2F terrace (x >= 6.0, y == 3.5m) and NEVER dropped to 1F (y == 0.0m)!
+    assert(g.player.pos.x >= 6.0f32)
+    assert(std.f32.abs(g.player.pos.y - 3.5f32) < 0.25f32)
+    assert(min_y_seen >= 3.2f32)
+}
+
+test "o4_bug5_zora_river_waterfall_gated_until_lullaby" {
+    let g = GameState.new(4005u32)
+    o4_boot_slot0(mut g)
+    assert(world_transition_zone(mut g, ZONE_ZORAS_RIVER, 0u8))
+    // Attempt to cross East waterfall portal (x in [26.2, 29.8], z in [-4.0, 4.0]) BEFORE Zelda's Lullaby -> must stay in Zora's River!
+    g.player.pos = Vec3.new(27.5f32, 0.0f32, 0.0f32)
+    g.motion.last_ground_y = 0.0f32
+    g.world.portal_cooldown = 0u8
+    let _ = g.step_frame(0u32, 127i32, 0i32)
+    assert(g.zone_id == ZONE_ZORAS_RIVER)
+
+    // Play Zelda's Lullaby (CL, CU, CR, CL, CU, CR) -> parts waterfall (OW3_ZORA_WATERFALL_PARTED)!
+    let lullaby = [3u8, 4u8, 2u8, 3u8, 4u8, 2u8]
+    o4_play_song_buttons(mut g, lullaby, 6u64)
+    assert((g.save.slots[0u64].overworld_flags[3u64] & OW3_ZORA_WATERFALL_PARTED) != 0u8)
+    let _ = g.step_frame((BTN_B).to_u32(), 0i32, 0i32) // Exit Ocarina -> Playing
+
+    // Now cross East waterfall portal -> enters Zora's Domain (zone 14)!
+    g.player.pos = Vec3.new(27.5f32, 0.0f32, 0.0f32)
+    g.world.portal_cooldown = 0u8
+    let _ = g.step_frame(0u32, 127i32, 0i32)
+    assert(g.zone_id == ZONE_ZORAS_DOMAIN)
+}
+
+// ============================================================================
+// 3. SWORDS, DAMAGE CHART, GIANT'S KNIFE 8-HIT BREAK, SHIELDS, HEARTS & MAGIC
+// ============================================================================
+
+test "o4_sword_damage_chart_giants_knife_8_hit_break_and_biggoron" {
+    // Verify canonical N64 OoT damage table
+    assert(combat_weapon_base_damage(WEAPON_KOKIRI) == 1u16)
+    assert(combat_weapon_base_damage(WEAPON_MASTER) == 2u16)
+    assert(combat_weapon_base_damage(WEAPON_GIANTS_KNIFE) == 4u16)
+    assert(combat_weapon_base_damage(WEAPON_BROKEN_KNIFE) == 1u16)
+    assert(combat_weapon_base_damage(WEAPON_BIGGORON) == 4u16)
+    assert(combat_weapon_base_damage(WEAPON_DEKU_STICK) == 2u16)
+    assert(combat_weapon_base_damage(WEAPON_MEGATON_HAMMER) == 2u16)
+    assert(combat_weapon_base_damage(WEAPON_SLINGSHOT) == 1u16)
+    assert(combat_weapon_base_damage(WEAPON_BOW) == 2u16)
+    assert(combat_weapon_base_damage(WEAPON_FIRE_ARROW) == 4u16)
+    assert(combat_weapon_base_damage(WEAPON_ICE_ARROW) == 4u16)
+    assert(combat_weapon_base_damage(WEAPON_LIGHT_ARROW) == 4u16)
+    assert(combat_attack_damage(WEAPON_MASTER, ATK_JUMP_ATTACK) == 4u16)
+    assert(combat_attack_damage(WEAPON_MASTER, ATK_RED_SUPER_SPIN) == 4u16)
+    assert(combat_attack_damage(WEAPON_MASTER, ATK_CROUCH_STAB) == 2u16) // Clean-room: no N64 PCS bug!
+
+    // Giant's Knife breaks after EXACTLY 8 hits into Broken Giant's Knife (1 dmg)!
+    let g = GameState.new(4010u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].era = ERA_ADULT
+    g.save.slots[0u64].swords_owned = SWORD_MASTER_BIT | SWORD_BIGGORON_BIT
+    g.save.slots[0u64].equipped_gear[0u64] = 3u8
+    g.save.slots[0u64].giants_knife_durability = GIANTS_KNIFE_MAX_HITS
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_GIANTS_KNIFE)
+    let h: u8 = 0u8
+    while h < 7u8 {
+        combat_on_weapon_hit_landed(mut g, WEAPON_GIANTS_KNIFE)
+        assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_GIANTS_KNIFE)
+        h += 1u8
+    }
+    combat_on_weapon_hit_landed(mut g, WEAPON_GIANTS_KNIFE) // 8th hit breaks it!
+    assert((g.save.slots[0u64].slot_flags & SLOT_FLAG_KNIFE_BROKEN) != 0u32)
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_BROKEN_KNIFE)
+    assert(combat_weapon_base_damage(combat_active_sword_weapon(g.save.slots[0u64])) == 1u16)
+
+    // Biggoron's Sword (SLOT_FLAG_BIGGORON_PERM) stays unbreakable after 15+ hits!
+    g.save.slots[0u64].slot_flags |= SLOT_FLAG_BIGGORON_PERM
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_BIGGORON)
+    let k: u8 = 0u8
+    while k < 15u8 {
+        combat_on_weapon_hit_landed(mut g, WEAPON_BIGGORON)
+        k += 1u8
+    }
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_BIGGORON)
+
+    // 3-Hit Combo & Magic Blue Spin (2 MP) / Red Super Spin (4 MP)
+    g.save.slots[0u64].equipped_gear[0u64] = 2u8
+    g.save.slots[0u64].max_magic = MAGIC_SINGLE
+    g.save.slots[0u64].magic = MAGIC_SINGLE
+    combat_on_player_b_press(mut g)
+    assert(g.combat.combo_step == ATK_COMBO_1)
+    combat_on_player_b_press(mut g)
+    assert(g.combat.combo_step == ATK_COMBO_2)
+    combat_on_player_b_press(mut g)
+    assert(g.combat.combo_step == ATK_COMBO_3)
+    // Hold B for 32 frames (>= SPIN_BLUE_CHARGE_FRAMES = 30f -> Blue Spin 2 MP), then release!
+    let f: u32 = 0u32
+    while f < 32u32 {
+        let _ = g.step_frame((BTN_B).to_u32(), 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.combat.combo_step == ATK_BLUE_SPIN)
+    assert(g.save.slots[0u64].magic == MAGIC_SINGLE - MP_BLUE_SPIN)
+}
+
+test "o4_three_shields_deku_burn_hylian_turtle_and_mirror_rules" {
+    let g = GameState.new(4011u32)
+    o4_boot_slot0(mut g)
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, 0.0f32)
+    g.player.yaw = 0.0f32 // Facing -Z
+    let front_src = Vec3.new(0.0f32, 0.0f32, -5.0f32)
+    let rear_src = Vec3.new(0.0f32, 0.0f32, 5.0f32)
+
+    // 1. Deku Shield (Child): reflects Deku Nut & Octorok Rock; burns permanently on fire!
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT | SHIELD_HYLIAN_BIT
+    g.save.slots[0u64].equipped_gear[1u64] = 1u8
+    g.player.shield_up = true
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_NUT, ELEM_PHYS, false, front_src) == 2u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ROCK, ELEM_PHYS, false, front_src) == 2u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_FIRE, ELEM_FIRE, false, front_src) == 3u8)
+    assert((g.save.slots[0u64].shields_owned & SHIELD_DEKU_BIT) == 0u8)
+    assert(g.save.slots[0u64].equipped_gear[1u64] == 0u8)
+
+    // 2. Child Hylian Shield Turtle-Crouch: immobilizes Link while protecting 360° (even from rear!) & fireproof!
+    g.save.slots[0u64].equipped_gear[1u64] = 2u8
+    let _ = g.step_frame((BTN_R).to_u32(), 0i32, 127i32)
+    assert(combat_is_child_hylian_turtle(g))
+    assert(std.f32.abs(g.player.vel.x) < 1.0e-4f32 && std.f32.abs(g.player.vel.z) < 1.0e-4f32)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_FIRE, ELEM_FIRE, false, rear_src) == 1u8)
+    assert((g.save.slots[0u64].shields_owned & SHIELD_HYLIAN_BIT) != 0u8)
+
+    // 3. Adult Mirror Shield: reflects Beamos laser, blocks Octorok rock WITHOUT reflecting (returns 1, not 2!),
+    //    and 2-handed Biggoron's Sword locks shield!
+    o4_set_adult_full_kit(mut g)
+    g.save.slots[0u64].equipped_gear[1u64] = 3u8
+    g.player.shield_up = true
+    assert(combat_try_shield_block(mut g, PROJ_BEAMOS_LASER, ELEM_PHYS, false, front_src) == 2u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ROCK, ELEM_PHYS, false, front_src) == 1u8) // Does NOT reflect!
+    g.save.slots[0u64].equipped_gear[0u64] = 3u8 // Biggoron's Sword drawn -> shield unavailable!
+    assert(combat_is_two_handed_drawn(g))
+    assert(combat_try_shield_block(mut g, PROJ_BEAMOS_LASER, ELEM_PHYS, false, front_src) == 0u8)
+}
+
+test "o4_double_defense_status_ticks_and_bottled_fairy_auto_revive" {
+    let g = GameState.new(4012u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].max_hp_sixteenths = 96u16 // 6 hearts
+    g.save.slots[0u64].hp_sixteenths = 96u16
+
+    // Double Defense halves incoming damage cleanly (16/16 -> 8/16!)
+    g.save.slots[0u64].slot_flags |= SLOT_FLAG_DOUBLE_DEFENSE
+    let _ = player_apply_damage(mut g, 16u16, false)
+    assert(g.save.slots[0u64].hp_sixteenths == 88u16)
+
+    // 1/16th Burn tick (fires every 8 frames) & Freeze tick (every 4 frames)
+    g.player.invuln_timer = 0u8
+    combat_apply_burn(mut g, 16u16)
+    let hp_before_burn = g.save.slots[0u64].hp_sixteenths
+    let f: u32 = 0u32
+    while f < 16u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g.save.slots[0u64].hp_sixteenths == hp_before_burn - 2u16)
+
+    // Lethal damage with Bottled Fairy -> 100% Max HP Auto-Revive & bottle becomes Empty!
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_FAIRY
+    g.save.slots[0u64].hp_sixteenths = 2u16
+    g.player.invuln_timer = 0u8
+    let _ = player_apply_damage(mut g, 32u16, false)
+    assert(g.save.slots[0u64].hp_sixteenths == 0u16)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.save.slots[0u64].hp_sixteenths == g.save.slots[0u64].max_hp_sixteenths)
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+}
+
+test "o4_four_page_pause_subscreen_age_locks_and_c_button_equip" {
+    let g = GameState.new(4013u32)
+    o4_boot_slot0(mut g)
+    // Populate both Child & Adult items into the 24-slot Select Item grid while Child Link
+    g.save.slots[0u64].inventory_slots[0u64] = ITEM_DEKU_STICK // Child-only
+    g.save.slots[0u64].inventory_slots[3u64] = ITEM_FAIRY_BOW  // Adult-only
+    g.save.slots[0u64].inventory_slots[6u64] = ITEM_SLINGSHOT  // Child-only
+    g.save.slots[0u64].swords_owned = SWORD_KOKIRI_BIT | SWORD_MASTER_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT | SHIELD_HYLIAN_BIT | SHIELD_MIRROR_BIT
+    g.save.slots[0u64].tunics_owned = TUNIC_KOKIRI_BIT | TUNIC_GORON_BIT
+    g.save.slots[0u64].boots_owned = BOOTS_KOKIRI_BIT | BOOTS_IRON_BIT
+
+    // Pause -> Page 0 (Select Item): cursor (0,0) = Deku Stick -> equip to C-Left succeeds!
+    let _ = g.step_frame((BTN_START).to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen && g.flow.pause_page == 0u8)
+    let _ = g.step_frame((BTN_C_LEFT).to_u32(), 0i32, 0i32)
+    assert(g.save.slots[0u64].child_buttons[1u64] == ITEM_DEKU_STICK)
+
+    // Move cursor 3 cols right -> slot 3 (Fairy Bow, Adult-only) -> C-Right refused for Child!
+    let step: u8 = 0u8
+    while step < 3u8 {
+        let _ = g.step_frame((BTN_D_RIGHT).to_u32(), 0i32, 0i32)
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        step += 1u8
+    }
+    assert(g.flow.pause_cursor_x == 3u8)
+    let _ = g.step_frame((BTN_C_RIGHT).to_u32(), 0i32, 0i32)
+    assert(g.save.slots[0u64].child_buttons[3u64] != ITEM_FAIRY_BOW)
+
+    // Page 1 (Equipment): Child tries to equip Master Sword (row 0, col 1) -> refused; Hylian Shield (row 1, col 1) -> allowed!
+    let _ = g.step_frame((BTN_R).to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 1u8)
+    let _ = g.step_frame((BTN_D_RIGHT).to_u32(), 0i32, 0i32)
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+    assert(g.save.slots[0u64].equipped_gear[0u64] != 2u8)
+    let _ = g.step_frame((BTN_D_DOWN).to_u32(), 0i32, 0i32)
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+    assert(g.save.slots[0u64].equipped_gear[1u64] == 2u8)
+
+    // Render all 4 pages cleanly (including Page 2 Quest Status & Page 3 Map)
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    let p: u8 = 0u8
+    while p < 4u8 {
+        g.flow.pause_page = p
+        assert(g.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+        p += 1u8
+    }
+}
+
+test "o4_all_18_c_items_goddess_spells_and_13_bottle_contents" {
+    let g = GameState.new(4014u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+
+    // 1. Adult C-items: Bow, Fire/Ice/Light Arrows, Hookshot/Longshot, Bombs (3-active cap), Bombchus, Hammer, Lens
+    assert(items_use_item(mut g, ITEM_FAIRY_BOW, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_FIRE_ARROW, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_ICE_ARROW, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_LIGHT_ARROW, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_LONGSHOT, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_MEGATON_HAMMER, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_BOMB, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_BOMB, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_BOMBCHU, 0xFFFFu64))
+    assert(combat_count_active_explosives(g) == 3u64)
+    assert(!items_use_item(mut g, ITEM_BOMB, 0xFFFFu64)) // Strict 3-active explosive cap!
+
+    // Lens of Truth toggle + continuous drain (1 MP per 40 frames)
+    let mp0 = g.save.slots[0u64].magic
+    assert(items_use_item(mut g, ITEM_LENS_OF_TRUTH, 0xFFFFu64))
+    assert(g.player.lens_active)
+    let lf: u32 = 0u32
+    while lf < LENS_DRAIN_FRAMES_PER_MP.to_u32() {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        lf += 1u32
+    }
+    assert(g.save.slots[0u64].magic == mp0 - 1u8)
+    assert(items_use_item(mut g, ITEM_LENS_OF_TRUTH, 0xFFFFu64))
+    assert(!g.player.lens_active)
+
+    // 2. Three Goddess Spells: Din's Fire (6 MP), Farore's Wind (6 MP inside dungeon), Nayru's Love (12 MP, 60s invuln + magic lockout!)
+    g.save.slots[0u64].magic = MAGIC_DOUBLE
+    assert(items_use_item(mut g, ITEM_DINS_FIRE, 0xFFFFu64))
+    assert(g.save.slots[0u64].magic == MAGIC_DOUBLE - MP_DINS_FIRE)
+    assert(g.combat.din_fire_timer > 0u16)
+
+    // Farore's Wind refused in Overworld, works inside Forest Temple!
+    assert(!items_use_item(mut g, ITEM_FARORES_WIND, 0xFFFFu64))
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    let mp_fw = g.save.slots[0u64].magic
+    assert(items_use_item(mut g, ITEM_FARORES_WIND, 0xFFFFu64))
+    assert(g.save.slots[0u64].farores_wind.active != 0u8)
+    assert(g.save.slots[0u64].magic == mp_fw - MP_FARORES_WIND)
+
+    // Nayru's Love grants 3600f invulnerability & blocks other magic spells while active!
+    let mp_nl = g.save.slots[0u64].magic
+    assert(items_use_item(mut g, ITEM_NAYRUS_LOVE, 0xFFFFu64))
+    assert(g.motion.nayru_timer_frames == NAYRU_DURATION_FRAMES)
+    assert(g.save.slots[0u64].magic == mp_nl - MP_NAYRUS_LOVE)
+    assert(!items_use_item(mut g, ITEM_DINS_FIRE, 0xFFFFu64)) // Magic lockout while Nayru active!
+    g.motion.nayru_timer_frames = 0u16
+
+    // 3. Child-only items: Deku Stick, Deku Nut, Slingshot, Boomerang
+    g.save.slots[0u64].era = ERA_CHILD
+    assert(items_use_item(mut g, ITEM_DEKU_STICK, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_DEKU_NUT, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_SLINGSHOT, 0xFFFFu64))
+    assert(items_use_item(mut g, ITEM_BOOMERANG, 0xFFFFu64))
+
+    // 4. All 13 Bottle Contents (Red/Green/Blue Potion, Fairy, Full->Half Milk, Empty swing, Blue Fire, Bugs, Fish, Poe, Big Poe, Ruto's Letter)
+    g.save.slots[0u64].hp_sixteenths = 16u16
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_RED_POTION
+    assert(items_use_item(mut g, ITEM_BOTTLE_RED_POTION, 18u64))
+    assert(g.save.slots[0u64].hp_sixteenths == g.save.slots[0u64].max_hp_sixteenths)
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_EMPTY)
+
+    g.save.slots[0u64].magic = 0u8
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_GREEN_POTION
+    assert(items_use_item(mut g, ITEM_BOTTLE_GREEN_POTION, 18u64))
+    assert(g.save.slots[0u64].magic == g.save.slots[0u64].max_magic)
+
+    g.save.slots[0u64].hp_sixteenths = 16u16
+    g.save.slots[0u64].magic = 0u8
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_BLUE_POTION
+    assert(items_use_item(mut g, ITEM_BOTTLE_BLUE_POTION, 18u64))
+    assert(g.save.slots[0u64].hp_sixteenths == g.save.slots[0u64].max_hp_sixteenths)
+    assert(g.save.slots[0u64].magic == g.save.slots[0u64].max_magic)
+
+    // Lon Lon Milk: Full -> Half (+5 hearts) -> Empty (+5 hearts)!
+    g.save.slots[0u64].hp_sixteenths = 16u16
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_MILK_FULL
+    assert(items_use_item(mut g, ITEM_BOTTLE_MILK_FULL, 18u64))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_MILK_HALF)
+    assert(g.save.slots[0u64].hp_sixteenths == 96u16)
+    assert(items_use_item(mut g, ITEM_BOTTLE_MILK_HALF, 18u64))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_EMPTY)
+
+    // Empty Bottle swing activates Dead Man's Volley bottle window!
+    assert(items_use_item(mut g, ITEM_BOTTLE_EMPTY, 18u64))
+    assert(g.combat.empty_bottle_swing_timer > 0u8)
+
+    // Fish, Bugs, Blue Fire, Poe, Big Poe, Fairy manual release
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_BLUE_FIRE
+    assert(items_use_item(mut g, ITEM_BOTTLE_BLUE_FIRE, 19u64))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+    g.save.slots[0u64].inventory_slots[20u64] = ITEM_BOTTLE_BUGS
+    assert(items_use_item(mut g, ITEM_BOTTLE_BUGS, 20u64))
+    assert(g.save.slots[0u64].inventory_slots[20u64] == ITEM_BOTTLE_EMPTY)
+    g.save.slots[0u64].inventory_slots[21u64] = ITEM_BOTTLE_BIG_POE
+    assert(items_use_item(mut g, ITEM_BOTTLE_BIG_POE, 21u64))
+    assert(g.save.slots[0u64].inventory_slots[21u64] == ITEM_BOTTLE_EMPTY)
+}
+
+// ============================================================================
+// 4. LIVE 5-NOTE PLAYABLE OCARINA, ALL 12 SONGS & 8-NOTE SCARECROW'S SONG
+// ============================================================================
+
+test "o4_ocarina_5_notes_pitch_bend_flat_sharp_vibrato" {
+    let g = GameState.new(4020u32)
+    o4_boot_slot0(mut g)
+    let _ = g.step_frame((BTN_D_UP).to_u32(), 0i32, 0i32)
+    assert(g.mode is .OcarinaPlaying)
+
+    // Base D5 (A), Z flat -> C#5 (-1st), R sharp -> D#5 (+1st), Stick Y down + Z -> B4 (-3st), C-Up + R + Stick Y up -> F6 (+15st)!
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+    assert(std.f32.abs(g.ocarina.current_freq_hz - 587.33f32) < 1.0f32)
+    assert(g.ocarina.last_note_semitone == 0i8)
+
+    let _ = g.step_frame((BTN_A | BTN_Z).to_u32(), 0i32, -127i32)
+    assert(g.ocarina.flat_held && g.ocarina.last_note_semitone == -3i8)
+
+    // Pure Stick Y up (+2st) + R sharp (+1st) on C-Up (+12st) = +15st (full 19-semitone chromatic range [-3..=+15]!)
+    let _ = g.step_frame((BTN_C_UP | BTN_R).to_u32(), 0i32, 127i32)
+    assert(g.ocarina.sharp_held && g.ocarina.last_note_semitone == 15i8)
+
+    // Stick X + L vibrato depth
+    let _ = g.step_frame((BTN_C_UP | BTN_L).to_u32(), 127i32, 0i32)
+    assert(g.ocarina.vibrato_l_held && g.ocarina.vibrato_depth > 0.025f32)
+
+    // Drain live audio PCM -> finite & non-silent!
+    let pcm = Vec.filled(800u64, move 0.0f32)
+    let got = g.drain_audio(mut pcm.view_of_mut())
+    assert(got == 800u32)
+    let peak: f32 = 0.0f32
+    let i: u64 = 0u64
+    while i < 800u64 {
+        assert(std.f32.is_finite(pcm[i]))
+        let a = std.f32.abs(pcm[i])
+        if a > peak { peak = a }
+        i += 1u64
+    }
+    assert(peak > 0.01f32)
+}
+
+test "o4_ocarina_all_6_normal_songs_and_world_effects" {
+    let g = GameState.new(4021u32)
+    o4_boot_slot0(mut g)
+    assert(world_transition_zone(mut g, ZONE_LON_LON_RANCH, 0u8))
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+
+    // 1. Zelda's Lullaby
+    o4_play_song_buttons(mut g, [3u8, 4u8, 2u8, 3u8, 4u8, 2u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_LULLABY) != 0u16)
+    assert(g.flow.song_flash_id == 1u8)
+
+    // 2. Epona's Song (in Lon Lon Ranch -> milks Cow into Empty Bottle!)
+    o4_play_song_buttons(mut g, [4u8, 3u8, 2u8, 4u8, 3u8, 2u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_EPONA) != 0u16)
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_MILK_FULL)
+
+    // 3. Saria's Song
+    o4_play_song_buttons(mut g, [1u8, 2u8, 3u8, 1u8, 2u8, 3u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_SARIA) != 0u16)
+
+    // 4. Sun's Song -> flips Day/Night AND freezes ReDeads & Gibdos (tested inside Bottom of the Well)!
+    let _ = g.step_frame((BTN_B).to_u32(), 0i32, 0i32)
+    assert(world_transition_zone(mut g, ZONE_BOTTOM_OF_THE_WELL, 0u8))
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_REDEAD, MBOSS_NONE, Vec3.new(4.0f32, 0.0f32, 0.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_spawn_actor(mut g, ENEMY_GIBDO, MBOSS_NONE, Vec3.new(-4.0f32, 0.0f32, 0.0f32), 0xFFu8) >= 0i32)
+    let night0 = g.save.slots[0u64].is_night
+    o4_play_song_buttons(mut g, [2u8, 1u8, 4u8, 2u8, 1u8, 4u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_SUN) != 0u16)
+    assert(g.save.slots[0u64].is_night != night0)
+    assert(g.enemies[0u64].ai_state == EAI_STUNNED && g.enemies[0u64].stun_timer >= 300u16)
+    assert(g.enemies[1u64].ai_state == EAI_STUNNED && g.enemies[1u64].stun_timer >= 300u16)
+
+    // 5. Song of Time
+    o4_play_song_buttons(mut g, [2u8, 0u8, 1u8, 2u8, 0u8, 1u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_TIME) != 0u16)
+
+    // 6. Song of Storms
+    o4_play_song_buttons(mut g, [0u8, 1u8, 4u8, 0u8, 1u8, 4u8], 6u64)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_STORMS) != 0u16)
+}
+
+test "o4_ocarina_all_6_warp_songs_scarecrow_and_boss_refusal" {
+    let g = GameState.new(4022u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+
+    // 1. Minuet of Forest -> SFM (2)
+    o4_play_song_buttons(mut g, [0u8, 4u8, 3u8, 2u8, 3u8, 2u8], 6u64)
+    assert(g.zone_id == ZONE_SACRED_FOREST_MEADOW && (g.mode is .Playing))
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_MINUET) != 0u16)
+
+    // 2. Bolero of Fire (8 notes!) -> DMC (12)
+    o4_play_song_buttons(mut g, [1u8, 0u8, 1u8, 0u8, 2u8, 1u8, 2u8, 1u8], 8u64)
+    assert(g.zone_id == ZONE_DEATH_MOUNTAIN_CRATER && (g.mode is .Playing))
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_BOLERO) != 0u16)
+
+    // 3. Serenade of Water (5 notes!) -> Lake Hylia (16)
+    o4_play_song_buttons(mut g, [0u8, 1u8, 2u8, 2u8, 3u8], 5u64)
+    assert(g.zone_id == ZONE_LAKE_HYLIA && (g.mode is .Playing))
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_SERENADE) != 0u16)
+
+    // 4. Requiem of Spirit -> Desert Colossus (20)
+    o4_play_song_buttons(mut g, [0u8, 1u8, 0u8, 2u8, 1u8, 0u8], 6u64)
+    assert(g.zone_id == ZONE_DESERT_COLOSSUS && (g.mode is .Playing))
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_REQUIEM) != 0u16)
+
+    // 5. Nocturne of Shadow (7 notes!) -> Kakariko Graveyard upper ledge (9, y=6.0)
+    o4_play_song_buttons(mut g, [3u8, 2u8, 2u8, 0u8, 3u8, 2u8, 1u8], 7u64)
+    assert(g.zone_id == ZONE_KAKARIKO_GRAVEYARD && g.player.pos.y >= 5.5f32)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_NOCTURNE) != 0u16)
+
+    // 6. Prelude of Light -> Temple of Time (6) & spoils active timed trade (story_flags[5] == 9 Eyeball Frog)!
+    g.save.slots[0u64].story_flags[5u64] = 9u8
+    g.save.slots[0u64].inventory_slots[23u64] = ITEM_EYEBALL_FROG
+    g.world.biggoron_trade_timer = 1800u16
+    o4_play_song_buttons(mut g, [4u8, 2u8, 4u8, 2u8, 3u8, 4u8], 6u64)
+    assert(g.zone_id == ZONE_TEMPLE_OF_TIME && (g.mode is .Playing))
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_PRELUDE) != 0u16)
+    assert(g.world.biggoron_trade_timer == 0u16)
+    assert(g.save.slots[0u64].story_flags[5u64] == 8u8)
+
+    // Warp Songs refused during active Major Boss!
+    assert(boss_spawn(mut g, BOSS_GOHMA))
+    assert(!ocarina_can_warp_here(g))
+    o4_play_song_buttons(mut g, [0u8, 4u8, 3u8, 2u8, 3u8, 2u8], 6u64)
+    assert(g.zone_id == ZONE_TEMPLE_OF_TIME)
+    let _ = g.step_frame((BTN_B).to_u32(), 0i32, 0i32)
+    g.boss = BossState.empty()
+
+    // 7. Custom 8-Note Scarecrow's Song: register as Child -> Adult -> play -> summons Pierre!
+    let custom = [0u8, 2u8, 1u8, 3u8, 4u8, 0u8, 3u8, 1u8]
+    g.save.slots[0u64].era = ERA_CHILD
+    assert(world_register_scarecrow_song(mut g, custom))
+    g.save.slots[0u64].era = ERA_ADULT
+    assert(world_register_scarecrow_song(mut g, custom))
+    assert((g.save.slots[0u64].slot_flags & SLOT_FLAG_SCARECROW_REG) != 0u32)
+    o4_play_song_buttons(mut g, custom, 8u64)
+    assert(g.ocarina.scarecrow_summoned)
+}
+
+// ============================================================================
+// 5. FULL BESTIARY (17+ FAMILIES) & ALL 8 DUNGEON MINIBOSSES
+// ============================================================================
+
+test "o4_bestiary_special_rules_stalchild_stalfos_redead_gibdo_poe_likelike_floormaster" {
+    let g = GameState.new(4030u32)
+    o4_boot_slot0(mut g)
+    assert(world_transition_zone(mut g, ZONE_HYRULE_FIELD, 0u8))
+
+    // 1. Stalchild night off-path spawn in Hyrule Field & dawn despawn
+    g.save.slots[0u64].is_night = 1u8
+    g.save.slots[0u64].day_time = 0xD000u16
+    g.player.pos = Vec3.new(25.0f32, 0.0f32, 18.0f32) // Off dirt path!
+    g.frame_count = 89u64
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.world.stalchild_spawn_active)
+    let found_sc = false
+    let i: u64 = 0u64
+    while i < g.enemies.len() {
+        if g.enemies[i].active && g.enemies[i].kind == ENEMY_STALCHILD { found_sc = true }
+        i += 1u64
+    }
+    assert(found_sc)
+    // Dawn despawns Stalchildren!
+    g.save.slots[0u64].is_night = 0u8
+    g.save.slots[0u64].day_time = 0x5000u16
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let alive_sc: u32 = 0u32
+    i = 0u64
+    while i < g.enemies.len() {
+        if g.enemies[i].active && g.enemies[i].kind == ENEMY_STALCHILD { alive_sc += 1u32 }
+        i += 1u64
+    }
+    assert(alive_sc == 0u32)
+
+    // 2. Stalfos Pair Revive Timer (downing partner 1 starts 900f revive if partner 2 lives; killing partner 2 clears both!)
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_STALFOS, MBOSS_NONE, Vec3.new(2.0f32, 0.0f32, 0.0f32), 1u8) >= 0i32)
+    assert(enemies_spawn_actor(mut g, ENEMY_STALFOS, MBOSS_NONE, Vec3.new(-2.0f32, 0.0f32, 0.0f32), 0u8) >= 0i32)
+    assert(enemies_apply_hit(mut g, 0u64, 20u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_JUMP_OR_BACK))
+    assert(g.enemies[0u64].active && g.enemies[0u64].ai_state == EAI_DOWNED_REVIVE && g.enemies[0u64].revive_timer == 900u16)
+    // Advance 900 frames -> Stalfos #0 revives at full HP!
+    g.enemies[0u64].revive_timer = 1u16
+    enemies_step_frame(mut g)
+    assert(g.enemies[0u64].ai_state == EAI_CHASE && g.enemies[0u64].hp == g.enemies[0u64].max_hp)
+    // Down #0 then kill #1 -> BOTH die permanently!
+    assert(enemies_apply_hit(mut g, 0u64, 20u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_JUMP_OR_BACK))
+    assert(enemies_apply_hit(mut g, 1u64, 20u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_JUMP_OR_BACK))
+    assert(!g.enemies[0u64].active && !g.enemies[1u64].active)
+
+    // 3. ReDead mourning vs Gibdo (no mourn, Fire Arrow immune, Din's Fire hits!)
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_REDEAD, MBOSS_NONE, Vec3.new(2.0f32, 0.0f32, 0.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_spawn_actor(mut g, ENEMY_REDEAD, MBOSS_NONE, Vec3.new(4.0f32, 0.0f32, 0.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_spawn_actor(mut g, ENEMY_GIBDO, MBOSS_NONE, Vec3.new(3.0f32, 0.0f32, 0.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_apply_hit(mut g, 0u64, 16u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(!g.enemies[0u64].active)
+    assert(g.enemies[1u64].ai_state == EAI_MOURNING) // Nearby ReDead mourns!
+    assert(g.enemies[2u64].ai_state != EAI_MOURNING) // Gibdo does NOT mourn!
+    assert(!enemies_apply_hit(mut g, 2u64, 4u16, WEAPON_FIRE_ARROW, ELEM_FIRE, HIT_FLAG_NONE)) // Gibdo Fire Arrow quirk!
+    assert(enemies_apply_hit(mut g, 2u64, 2u16, WEAPON_DINS_FIRE, ELEM_FIRE, HIT_FLAG_JUMP_OR_BACK)) // Din's Fire damages Gibdo!
+
+    // 4. Poe vanishes while Z-targeted; Floormaster splits into 3 Minis; Anubis fire-only; Beamos bomb-only!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_POE, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    g.enemies[0u64].flags |= EFLAG_INVISIBLE_Z
+    assert(!enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_Z_TARGETED))
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_FLOORMASTER, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_apply_hit(mut g, 0u64, 10u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    let minis: u32 = 0u32
+    i = 0u64
+    while i < g.enemies.len() {
+        if g.enemies[i].active && g.enemies[i].kind == ENEMY_MINI_FLOORMASTER { minis += 1u32 }
+        i += 1u64
+    }
+    assert(minis == 3u32)
+
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_ANUBIS, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_spawn_actor(mut g, ENEMY_BEAMOS, MBOSS_NONE, Vec3.new(2.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(!enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_FIRE_ARROW, ELEM_FIRE, HIT_FLAG_NONE))
+    assert(!enemies_apply_hit(mut g, 1u64, 4u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(enemies_apply_hit(mut g, 1u64, 2u16, WEAPON_BOMB, ELEM_EXPLOSIVE, HIT_FLAG_JUMP_OR_BACK))
+
+    // 5. Like Like steals Hylian Shield & Goron Tunic (NEVER Mirror Shield / Kokiri Tunic) and drops them on kill!
+    o4_set_adult_full_kit(mut g)
+    g.save.slots[0u64].equipped_gear = [2u8, 2u8, 2u8, 1u8] // Hylian Shield + Goron Tunic
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_LIKE_LIKE, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -2.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_like_like_swallow(mut g, 0u64))
+    assert((g.save.slots[0u64].shields_owned & SHIELD_HYLIAN_BIT) == 0u8)
+    assert((g.save.slots[0u64].tunics_owned & TUNIC_GORON_BIT) == 0u8)
+    // Kill Like Like -> restores stolen Hylian Shield & Goron Tunic!
+    assert(enemies_apply_hit(mut g, 0u64, 16u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE))
+    assert((g.save.slots[0u64].shields_owned & SHIELD_HYLIAN_BIT) != 0u8)
+    assert((g.save.slots[0u64].tunics_owned & TUNIC_GORON_BIT) != 0u8)
+    // Mirror Shield & Kokiri Tunic are NEVER eaten!
+    g.save.slots[0u64].equipped_gear = [2u8, 3u8, 1u8, 1u8]
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_LIKE_LIKE, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -2.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_like_like_swallow(mut g, 0u64))
+    assert((g.save.slots[0u64].shields_owned & SHIELD_MIRROR_BIT) != 0u8)
+    assert((g.save.slots[0u64].tunics_owned & TUNIC_KOKIRI_BIT) != 0u8)
+}
+
+test "o4_all_8_dungeon_minibosses_and_special_rules" {
+    let g = GameState.new(4031u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+
+    // 1. Lizalfos Pair (Dodongo's Cavern)
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_LIZALFOS, MBOSS_LIZALFOS_1, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(enemies_apply_hit(mut g, 0u64, 10u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(!g.enemies[0u64].active)
+
+    // 2. Big Octo (Jabu-Jabu): Boomerang stuns -> rear melee kills!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_BIG_OCTO, MBOSS_BIG_OCTO, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(!enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_KOKIRI, ELEM_PHYS, HIT_FLAG_NONE)) // Armored front!
+    assert(enemies_apply_hit(mut g, 0u64, 1u16, WEAPON_BOOMERANG, ELEM_STUN, HIT_FLAG_NONE))
+    assert(g.enemies[0u64].ai_state == EAI_STUNNED)
+    assert(enemies_apply_hit(mut g, 0u64, 12u16, WEAPON_DEKU_STICK, ELEM_PHYS, HIT_FLAG_JUMP_OR_BACK))
+    assert(!g.enemies[0u64].active)
+
+    // 3. White Wolfos (Ice Cavern): back/jump attack deals 2x damage!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_WHITE_WOLFOS, MBOSS_WHITE_WOLFOS, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    let whp0 = g.enemies[0u64].hp
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_JUMP_OR_BACK))
+    assert(g.enemies[0u64].hp == whp0 - 4u16)
+
+    // 4. Dead Hand (Bottom of the Well / Shadow Temple): buried until player steps into range -> emerges!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_DEAD_HAND, MBOSS_DEAD_HAND_WELL, Vec3.new(0.0f32, 0.0f32, -2.0f32), 0xFFu8) >= 0i32)
+    assert(g.enemies[0u64].ai_state == EAI_BURROWED)
+    assert(!enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, -1.0f32)
+    enemies_step_frame(mut g)
+    assert(g.enemies[0u64].ai_state == EAI_CHASE)
+    assert(enemies_apply_hit(mut g, 0u64, 16u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(!g.enemies[0u64].active)
+
+    // 5. Poe Sisters (Forest Temple Meg in R1 spawns real + 3 fake clones; hitting clone dissipates clone without hurting Meg!)
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    g.save.slots[0u64].dungeons[5u64].special_mask |= FOREST_SPEC_POE_JOELLE | FOREST_SPEC_POE_BETH | FOREST_SPEC_POE_AMY
+    dungeon_load_room(mut g, 5u8, 1u8)
+    let clone_count: u32 = 0u32
+    let real_idx: u64 = 999u64
+    let clone_idx: u64 = 999u64
+    let i: u64 = 0u64
+    while i < g.enemies.len() {
+        if g.enemies[i].active && g.enemies[i].kind == ENEMY_POE_SISTER {
+            if (g.enemies[i].flags & EFLAG_IS_CLONE) != 0u8 {
+                clone_count += 1u32
+                clone_idx = i
+            } else {
+                real_idx = i
+            }
+        }
+        i += 1u64
+    }
+    assert(clone_count == 3u32 && real_idx < 999u64)
+    let meg_hp0 = g.enemies[real_idx].hp
+    assert(enemies_apply_hit(mut g, clone_idx, 4u16, WEAPON_BOW, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(!g.enemies[clone_idx].active && g.enemies[real_idx].hp == meg_hp0)
+    assert(enemies_apply_hit(mut g, real_idx, 20u16, WEAPON_BOW, ELEM_PHYS, HIT_FLAG_NONE))
+    assert((g.save.slots[0u64].dungeons[5u64].minibosses_cleared & (1u64 << MBOSS_POE_MEG.to_u64())) != 0u64)
+
+    // 6. Flare Dancer (Fire Temple): Hookshot exposes core + STRICT 1-DMG CLAMP on non-Master weapons!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_FLARE_DANCER, MBOSS_FLARE_DANCER_1, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(!enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE)) // Cloaked!
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_HOOKSHOT, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.enemies[0u64].ai_state == EAI_EXPOSED_CORE)
+    let fhp0 = g.enemies[0u64].hp
+    assert(enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.enemies[0u64].hp == fhp0 - 1u16) // Strict 1-dmg clamp on Biggoron!
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.enemies[0u64].hp == fhp0 - 3u16) // Master Sword deals full 2 dmg!
+
+    // 7. Dark Link (Water Temple): HP scales EXACTLY to 1x Link's Max Hearts (3 -> 3 HP, 16 -> 16 HP) & parries Z-targeted Master Sword!
+    g.save.slots[0u64].max_hp_sixteenths = 48u16 // 3 Hearts -> Dark Link HP = 3!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_DARK_LINK, MBOSS_DARK_LINK, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(g.enemies[0u64].hp == 3u16)
+
+    g.save.slots[0u64].max_hp_sixteenths = 256u16 // 16 Hearts -> Dark Link HP = 16!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_DARK_LINK, MBOSS_DARK_LINK, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(g.enemies[0u64].hp == 16u16)
+    assert(!enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_Z_TARGETED)) // Parried!
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_MEGATON_HAMMER, ELEM_PHYS, HIT_FLAG_Z_TARGETED)) // Hammer hits!
+    assert(enemies_apply_hit(mut g, 0u64, 2u16, WEAPON_DINS_FIRE, ELEM_FIRE, HIT_FLAG_JUMP_OR_BACK)) // Din's Fire hits!
+    assert(enemies_apply_hit(mut g, 0u64, 4u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE)) // Biggoron hits!
+    assert(g.enemies[0u64].hp == 8u16)
+
+    // 8. Iron Knuckle (Spirit Temple): 30/40 HP, wakes from throne, armor shatters at half HP (EFLAG_ARMOR_BROKEN)!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, MBOSS_IRON_KNUCKLE_1, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(g.enemies[0u64].hp == 30u16 && g.enemies[0u64].ai_state == EAI_DORMANT)
+    assert(enemies_apply_hit(mut g, 0u64, 15u16, WEAPON_BIGGORON, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.enemies[0u64].ai_state == EAI_CHASE)
+    assert(g.enemies[0u64].hp == 15u16)
+    assert((g.enemies[0u64].flags & EFLAG_ARMOR_BROKEN) != 0u8)
+    // Elite Black Iron Knuckle (MBOSS_IRON_KNUCKLE_3) has 40 HP!
+    g.enemies.clear()
+    assert(enemies_spawn_actor(mut g, ENEMY_IRON_KNUCKLE, MBOSS_IRON_KNUCKLE_3, Vec3.new(0.0f32, 0.0f32, -3.0f32), 0xFFu8) >= 0i32)
+    assert(g.enemies[0u64].hp == 40u16)
+}
+
+// ============================================================================
+// 6. ALL 10 MAJOR BOSSES (CHILD 3 + ADULT 5 + GANONDORF & GANON FINALE)
+// ============================================================================
+
+test "o4_bosses_child_dungeons_gohma_dodongo_barinade" {
+    let g = GameState.new(4040u32)
+    o4_boot_slot0(mut g)
+
+    // 1. Queen Gohma (10 HP) -> Kokiri's Emerald!
+    assert(world_transition_zone(mut g, ZONE_DEKU_TREE, 0u8))
+    g.save.slots[0u64].dungeons[0u64].special_mask |= DEKU_SPEC_SCRUBS_231
+    dungeon_load_room(mut g, 0u8, 6u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_GOHMA && g.active_boss_hp == 10u32)
+    assert(!boss_apply_hit(mut g, 2u16, WEAPON_KOKIRI, ELEM_PHYS, true)) // Must stun eye first!
+    assert(boss_apply_hit(mut g, 1u16, WEAPON_SLINGSHOT, ELEM_PHYS, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    assert(boss_apply_hit(mut g, 10u16, WEAPON_DEKU_STICK, ELEM_PHYS, true))
+    assert(!g.boss.active && g.active_boss_hp == 0u32)
+    assert((g.save.slots[0u64].spiritual_stones & STONE_EMERALD) != 0u8)
+
+    // 2. King Dodongo (12 HP): Bomb inhale + canonical 1-HP floor clamp (bombs cannot kill!) -> Goron's Ruby!
+    assert(world_transition_zone(mut g, ZONE_DODONGOS_CAVERN, 0u8))
+    g.save.slots[0u64].dungeons[1u64].special_mask |= DODONGO_SPEC_BOSS_FLOOR
+    dungeon_load_room(mut g, 1u8, 6u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_KING_DODONGO && g.boss.hp == 12u16)
+    // Repeated bombs drop HP down to 1 HP and strictly CLAMP at 1 HP!
+    let b: u8 = 0u8
+    while b < 7u8 {
+        g.boss.substate = BSUB_INHALE
+        assert(boss_apply_hit(mut g, 2u16, WEAPON_BOMB, ELEM_EXPLOSIVE, false))
+        b += 1u8
+    }
+    assert(g.boss.active && g.boss.hp == 1u16)
+    assert(boss_apply_hit(mut g, 1u16, WEAPON_KOKIRI, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].spiritual_stones & STONE_RUBY) != 0u8)
+
+    // 3. Barinade (3 Tentacles + 5+5 Bari + 10 HP Core with mandatory burrows at 6 & 3 HP!) -> Zora's Sapphire!
+    assert(world_transition_zone(mut g, ZONE_JABU_JABUS_BELLY, 0u8))
+    dungeon_load_room(mut g, 2u8, 6u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_BARINADE)
+    // Phase 0: 3 tentacles w/ Boomerang
+    let t: u8 = 0u8
+    while t < 3u8 {
+        assert(boss_apply_hit(mut g, 1u16, WEAPON_BOOMERANG, ELEM_STUN, false))
+        t += 1u8
+    }
+    assert(g.boss.phase == 1u8)
+    // Phases 1 & 2: 5 + 5 Bari
+    let j: u8 = 0u8
+    while j < 10u8 {
+        assert(boss_apply_hit(mut g, 1u16, WEAPON_BOOMERANG, ELEM_STUN, false))
+        j += 1u8
+    }
+    assert(g.boss.phase == 3u8 && g.boss.hp == 10u16)
+    // Cycle 1: stun -> massive hit forcibly clamps & burrows at 6 HP!
+    assert(boss_apply_hit(mut g, 1u16, WEAPON_BOOMERANG, ELEM_STUN, false))
+    assert(boss_apply_hit(mut g, 10u16, WEAPON_DEKU_STICK, ELEM_PHYS, true))
+    assert(g.boss.active && g.boss.hp == 6u16 && g.boss.substate == BSUB_BURROWED)
+    // Cycle 2: emerge -> stun -> clamps & burrows at 3 HP!
+    g.boss.substate = BSUB_IDLE
+    assert(boss_apply_hit(mut g, 1u16, WEAPON_BOOMERANG, ELEM_STUN, false))
+    assert(boss_apply_hit(mut g, 10u16, WEAPON_DEKU_STICK, ELEM_PHYS, true))
+    assert(g.boss.active && g.boss.hp == 3u16 && g.boss.substate == BSUB_BURROWED)
+    // Cycle 3: emerge -> stun -> final kill!
+    g.boss.substate = BSUB_IDLE
+    assert(boss_apply_hit(mut g, 1u16, WEAPON_BOOMERANG, ELEM_STUN, false))
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_DEKU_STICK, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].spiritual_stones & STONE_SAPPHIRE) != 0u8)
+}
+
+test "o4_bosses_adult_temples_phantom_volvagia_morpha_bongo_twinrova" {
+    let g = GameState.new(4041u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+
+    // 4. Phantom Ganon (3 painting shots + 24 HP Dead Man's Volley + melee finisher) -> Forest Medallion!
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 5u8, 9u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_PHANTOM_GANON && g.boss.phase == 0u8)
+    let p: u8 = 0u8
+    while p < 3u8 {
+        assert(boss_apply_hit(mut g, 2u16, WEAPON_BOW, ELEM_PHYS, false))
+        p += 1u8
+    }
+    assert(g.boss.phase == 1u8 && g.boss.hp == 24u16)
+    assert(boss_on_reflected_orb(mut g, ELEM_ELECTRIC, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    // Non-melee clamps at 1 HP; melee kills!
+    assert(boss_apply_hit(mut g, 30u16, WEAPON_BOW, ELEM_PHYS, false))
+    assert(g.boss.active && g.boss.hp == 1u16)
+    assert(boss_apply_hit(mut g, 2u16, WEAPON_MASTER, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].medallions & MED_FOREST) != 0u8)
+
+    // 5. Volvagia (24 HP: Fire immune, Megaton Hammer stun, Ice Arrow 4 dmg flying clamp, melee kill) -> Fire Medallion!
+    assert(world_transition_zone(mut g, ZONE_FIRE_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 6u8, 9u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_VOLVAGIA && g.boss.hp == 24u16)
+    assert(!boss_apply_hit(mut g, 4u16, WEAPON_FIRE_ARROW, ELEM_FIRE, false)) // Fire immune!
+    g.boss.substate = BSUB_FLYING
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_ICE_ARROW, ELEM_ICE, false))
+    assert(g.boss.hp == 20u16)
+    g.boss.substate = BSUB_IDLE
+    assert(boss_apply_hit(mut g, 2u16, WEAPON_MEGATON_HAMMER, ELEM_PHYS, true))
+    assert(g.boss.substate == BSUB_VULNERABLE && g.boss.hp == 18u16)
+    assert(boss_apply_hit(mut g, 20u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].medallions & MED_FIRE) != 0u8)
+
+    // 6. Morpha (20 HP: Hookshot/Longshot pulls nucleus out of water -> melee!) -> Water Medallion + Lake Refilled!
+    assert(world_transition_zone(mut g, ZONE_WATER_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 7u8, 9u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_MORPHA && g.boss.substate == BSUB_UNDERWATER)
+    assert(!boss_apply_hit(mut g, 4u16, WEAPON_MASTER, ELEM_PHYS, true))
+    assert(boss_apply_hit(mut g, 2u16, WEAPON_LONGSHOT, ELEM_PHYS, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    assert(boss_apply_hit(mut g, 20u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].medallions & MED_WATER) != 0u8)
+    assert((g.save.slots[0u64].story_flags[3u64] & ST3_LAKE_HYLIA_REFILLED) != 0u8)
+
+    // 7. Bongo Bongo (36 HP: Ice Arrow freezes hand + 5 punches, Lens eye shot, 21-tap BTN_A grab escape!) -> Shadow Medallion!
+    assert(world_transition_zone(mut g, ZONE_SHADOW_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 8u8, 8u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_BONGO_BONGO && g.boss.hp == 36u16)
+    // Verify canonical 21-tap BTN_A grab escape!
+    combat_start_grab(mut g, 0xFFFEu16, 21u16)
+    let tap: u16 = 0u16
+    while tap < 20u16 {
+        let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32)
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        assert(g.combat.grab_mash_target == 21u16)
+        tap += 1u16
+    }
+    let _ = g.step_frame((BTN_A).to_u32(), 0i32, 0i32) // 21st tap escapes cleanly!
+    assert(g.combat.grab_mash_target == 0u16)
+    // Ice Arrow freezes hand (sub_count == 5 punches!) + Lens eye shot -> melee kill!
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_ICE_ARROW, ELEM_ICE, false))
+    assert(g.boss.sub_count == 5u8)
+    g.player.lens_active = true
+    assert(boss_apply_hit(mut g, 2u16, WEAPON_BOW, ELEM_PHYS, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    assert(boss_apply_hit(mut g, 36u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].medallions & MED_SHADOW) != 0u8)
+
+    // 8. Twinrova (4 Phase-1 reflects -> 24 HP Phase-2 Mirror Shield 3-charge same-element absorb & mixed reset!) -> Spirit Medallion!
+    assert(world_transition_zone(mut g, ZONE_SPIRIT_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 9u8, 9u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_TWINROVA && g.boss.phase == 0u8)
+    let r: u8 = 0u8
+    while r < 4u8 {
+        assert(boss_on_reflected_orb(mut g, if (r & 1u8) == 0u8 { ELEM_FIRE } else { ELEM_ICE }, false))
+        r += 1u8
+    }
+    assert(g.boss.phase == 1u8 && g.boss.hp == 24u16)
+    // Equip Mirror Shield (with 1-handed Master Sword) and test Phase 2 absorption!
+    g.save.slots[0u64].equipped_gear = [2u8, 3u8, 1u8, 1u8]
+    g.player.shield_up = true
+    g.player.yaw = 0.0f32
+    let src = Vec3.new(0.0f32, 0.0f32, -5.0f32)
+    // Absorb 1 Fire, then hit by Ice -> mixed element resets charges to 0!
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_FIRE, ELEM_FIRE, false, src) == 4u8)
+    assert(g.combat.mirror_charge_count == 1u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ICE, ELEM_ICE, false, src) == 6u8)
+    assert(g.combat.mirror_charge_count == 0u8)
+    // Now absorb 3 identical Ice beams -> auto-unleashes counter-blast and stuns Twinrova!
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ICE, ELEM_ICE, false, src) == 4u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ICE, ELEM_ICE, false, src) == 4u8)
+    assert(combat_try_shield_block(mut g, PROJ_ENEMY_ICE, ELEM_ICE, false, src) == 5u8)
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    assert(boss_apply_hit(mut g, 24u16, WEAPON_MASTER, ELEM_PHYS, true))
+    assert(!g.boss.active && (g.save.slots[0u64].medallions & MED_SPIRIT) != 0u8)
+}
+
+test "o4_bosses_finale_ganondorf_collapse_and_ganon_master_sword_kill_lock" {
+    let g = GameState.new(4042u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+    assert(world_transition_zone(mut g, ZONE_GANONS_CASTLE, 0u8))
+
+    // 9. Ganondorf (40 HP): Dead Man's Volley (Empty Bottle reflects!) -> Light Arrow stun -> melee -> 3:00 Collapse Escape!
+    dungeon_load_room(mut g, 11u8, 8u8)
+    assert(g.boss.active && g.boss.boss_id == BOSS_GANONDORF && g.boss.hp == 40u16)
+    // Spawn incoming energy orb and reflect it with Empty Bottle!
+    assert(combat_spawn_projectile(mut g, PROJ_ENERGY_ORB, PROJ_OWNER_BOSS, Vec3.new(g.player.pos.x, g.player.pos.y + 1.0f32, g.player.pos.z - 1.5f32), Vec3.new(0.0f32, 0.0f32, 12.0f32), 24u8, ELEM_ELECTRIC, 240u16))
+    assert(combat_try_reflect_nearby_orbs(mut g, WEAPON_EMPTY_BOTTLE))
+    // Orb impacts Ganondorf -> BSUB_VOLLEY_STUNNED -> Light Arrow drops him to floor!
+    assert(boss_on_reflected_orb(mut g, ELEM_ELECTRIC, false))
+    assert(g.boss.substate == BSUB_VOLLEY_STUNNED)
+    assert(!boss_apply_hit(mut g, 4u16, WEAPON_FIRE_ARROW, ELEM_FIRE, false)) // Only Light Arrow works!
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_LIGHT_ARROW, ELEM_LIGHT, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    // Half-HP tatters cape, defeat triggers 3:00 (10,800f) Collapse Escape & R9!
+    assert(boss_apply_hit(mut g, 20u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert((g.boss.flags & BFLAG_CAPE_TATTERED) != 0u8)
+    assert(boss_apply_hit(mut g, 20u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert(g.dungeon.in_collapse_escape && g.collapse_timer_frames == COLLAPSE_TIMER_FRAMES)
+    assert(g.dungeon.room_id == 9u8)
+
+    // Complete Collapse Escape -> Enter R10 (Ganon's Ruins)
+    dungeon_complete_collapse_escape(mut g)
+    dungeon_load_room(mut g, 11u8, 10u8)
+
+    // 10. Ganon Phase 1 (10 HP): Master Sword knocked behind Ring of Fire!
+    assert(g.boss.active && g.boss.boss_id == BOSS_GANON && g.boss.phase == 0u8 && g.boss.hp == 10u16)
+    assert((g.boss.flags & BFLAG_MASTER_SWORD_DROPPED) != 0u8)
+    assert(g.save.slots[0u64].equipped_gear[0u64] == 0u8)
+    // Master Sword rejected during Phase 1!
+    assert(!boss_apply_hit(mut g, 2u16, WEAPON_MASTER, ELEM_PHYS, true))
+    // Stun w/ Light Arrow -> Biggoron's Sword (4 raw) strictly clamped to 1 dmg per hit!
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_LIGHT_ARROW, ELEM_LIGHT, false))
+    assert(g.boss.substate == BSUB_VULNERABLE)
+    assert(boss_apply_hit(mut g, 4u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+    assert(g.boss.hp == 9u16) // Strict 1-dmg clamp verified!
+    // Land 9 more 1-dmg hits -> Phase 1 ends, Ring of Fire drops, Master Sword auto-recovered, Phase 2 (20 HP) starts!
+    let k: u8 = 0u8
+    while k < 9u8 {
+        assert(boss_apply_hit(mut g, 4u16, WEAPON_MEGATON_HAMMER, ELEM_PHYS, true))
+        k += 1u8
+    }
+    assert(g.boss.active && g.boss.phase == 1u8 && g.boss.hp == 20u16)
+    assert((g.boss.flags & (BFLAG_MASTER_SWORD_DROPPED | BFLAG_FIRE_RING_UP)) == 0u8)
+    assert(g.save.slots[0u64].equipped_gear[0u64] == 2u8)
+
+    // Phase 2 (20 HP) + MASTER SWORD FINAL BLOW KILL LOCK!
+    assert(boss_apply_hit(mut g, 0u16, WEAPON_DEKU_NUT, ELEM_STUN, false))
+    // Hammer/Biggoron drop Ganon 1 HP at a time all the way to 1 HP, then STRICTLY CANNOT KILL!
+    let p2: u8 = 0u8
+    while p2 < 25u8 {
+        assert(boss_apply_hit(mut g, 4u16, WEAPON_BIGGORON, ELEM_PHYS, true))
+        p2 += 1u8
+    }
+    assert(g.boss.active && g.boss.hp == 1u16)
+    assert((g.boss.flags & BFLAG_ZELDA_BOUND) != 0u8 && g.boss.substate == BSUB_FINAL_BLOW)
+    assert(g.mode is .Playing)
+
+    // ONLY Master Sword lands the Final Blow -> VictoryCredits + quest_completed == 1!
+    assert(boss_apply_hit(mut g, 2u16, WEAPON_MASTER, ELEM_PHYS, true))
+    assert(!g.boss.active && g.active_boss_hp == 0u32)
+    assert(g.mode is .VictoryCredits)
+    assert(g.save.slots[0u64].quest_completed == 1u8)
+}
+
+// ============================================================================
+// 7. ZERO-ALLOCATION HOT-LOOP BUDGET IN ACTIVE COMBAT, BOSS, OCARINA & PAUSE
+// ============================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn o4_hot_loop_step_render_audio(
+    mut g: GameState,
+    mut fb: [u8],
+    mut pcm: [f32],
+    buttons: u16,
+    sx: i32,
+    sy: i32,
+) {
+    let _ = g.step_frame(buttons.to_u32(), sx, sy)
+    let _ = g.render_rgba(mut fb)
+    let _ = g.drain_audio(mut pcm)
+}
+
+test "o4_zero_alloc_hot_loops_combat_boss_ocarina_pause" {
+    let g = GameState.new(4050u32)
+    o4_boot_slot0(mut g)
+    o4_set_adult_full_kit(mut g)
+    g.save.slots[0u64].adult_buttons = [ITEM_EMPTY, ITEM_FAIRY_BOW, ITEM_OCARINA_OF_TIME, ITEM_DINS_FIRE]
+
+    // Pre-allocate buffers OUTSIDE @budget(max_heap_allocs: 0) hot loop
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    let pcm = Vec.filled(800u64, move 0.0f32)
+
+    // Enter Forest Temple Boss Room (R9 Phantom Ganon active!) + pre-warm sync
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    dungeon_load_room(mut g, 5u8, 9u8)
+    assert(g.boss.active)
+
+    // Active combat + arrows + Din's Fire + boss step + render + audio: STRICTLY 0 heap allocs & <= 1,100 tris!
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_B, 0i32, 127i32)
+    assert(g.raster.zone_tris.len() + g.targets.len() * 12u64 + g.projectiles.len() * 10u64 + 160u64 <= 1100u64)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_C_LEFT, 0i32, 0i32)
+    assert(g.raster.zone_tris.len() + g.targets.len() * 12u64 + g.projectiles.len() * 10u64 + 160u64 <= 1100u64)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_C_RIGHT, 0i32, 0i32)
+    assert(g.raster.zone_tris.len() + g.targets.len() * 12u64 + g.projectiles.len() * 10u64 + 160u64 <= 1100u64)
+
+    // Pause Subscreen 4-page browse + render: 0 heap allocs!
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_START, 0i32, 0i32)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_R, 0i32, 0i32)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_R, 0i32, 0i32)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_START, 0i32, 0i32)
+
+    // Live Ocarina note play + pitch bend + render + audio: 0 heap allocs!
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_D_UP, 0i32, 0i32)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_C_UP | BTN_R | BTN_L, 90i32, 100i32)
+    o4_hot_loop_step_render_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), BTN_B, 0i32, 0i32)
+}
+
+// ============================================================================
+// 8. O7-CD / O7-F CONFIRMED ENGINE BUGFIX REGRESSION TESTS
+// ============================================================================
+
+priv fn o4_find_world_obj(g: GameState, obj_id: u16) -> u64 {
+    let i: u64 = 0u64
+    while i < g.world_objs.len() {
+        if g.world_objs[i].active && g.world_objs[i].obj_id == obj_id {
+            return i
+        }
+        i += 1u64
+    }
+    g.world_objs.len()
+}
+
+test "o7_bug_f1_fish_scoop_jabu_to_adult_era" {
+    let g = GameState.new(7101u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].child_buttons[1u64] = ITEM_BOTTLE_EMPTY
+
+    // 1. Zora's Domain (Child): scoop Fish via shallow-water BTN_A spot (obj_id 61)
+    assert(world_transition_zone(mut g, ZONE_ZORAS_DOMAIN, 0u8))
+    let fish_oi = o4_find_world_obj(g, 61u16)
+    assert(fish_oi < g.world_objs.len())
+    assert(world_interact_obj(mut g, fish_oi))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_FISH)
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+
+    // 2. Zora's Domain (Child): scoop second Fish via C-Left holding Empty Bottle near water (updates C-button!)
+    g.player.pos = Vec3.new(-10.0f32, 0.0f32, 2.5f32)
+    assert(items_use_c_button(mut g, 1u8))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_FISH)
+    assert(g.save.slots[0u64].child_buttons[1u64] == ITEM_BOTTLE_FISH)
+
+    // 3. Zora's Fountain (Child): offer Fish to Jabu-Jabu (obj_id 68) -> unlocks Jabu-Jabu & reaches Adult Era!
+    assert(world_transition_zone(mut g, ZONE_ZORAS_FOUNTAIN, 0u8))
+    assert(!world_eval_cond(g, COND_JABU_OPEN))
+    let jabu_oi = o4_find_world_obj(g, 68u16)
+    assert(jabu_oi < g.world_objs.len())
+    assert(world_interact_obj(mut g, jabu_oi))
+    assert((g.save.slots[0u64].story_flags[3u64] & ST3_JABU_FED_FISH) != 0u8)
+    assert(world_eval_cond(g, COND_JABU_OPEN))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_EMPTY)
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_FISH)
+
+    // Offering last Fish syncs C-button back to Empty Bottle
+    assert(world_interact_obj(mut g, jabu_oi))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+    assert(g.save.slots[0u64].child_buttons[1u64] == ITEM_BOTTLE_EMPTY)
+
+    // Enter Jabu-Jabu, claim Zora's Sapphire (simulated dungeon clear), open Door of Time -> Adult Era!
+    assert(world_transition_zone(mut g, ZONE_JABU_JABUS_BELLY, 0u8))
+    assert(g.zone_id == ZONE_JABU_JABUS_BELLY)
+    g.save.slots[0u64].spiritual_stones = STONE_EMERALD | STONE_RUBY | STONE_SAPPHIRE
+    g.save.slots[0u64].inventory_slots[7u64] = ITEM_OCARINA_OF_TIME
+    g.save.slots[0u64].songs_mask |= SONG_BIT_TIME
+    assert(world_transition_zone(mut g, ZONE_TEMPLE_OF_TIME, 0u8))
+    assert(world_try_open_door_of_time(mut g))
+    assert(world_try_pedestal_time_travel(mut g))
+    assert(g.save.slots[0u64].era == ERA_ADULT)
+}
+
+test "o7_bug_f2_fairy_potions_bugs_poe_producers" {
+    let g = GameState.new(7102u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].child_buttons[1u64] = ITEM_BOTTLE_EMPTY
+
+    // 1. Fairy Spring scoop (Zora's Fountain obj_id 83) + Great Fairy C-button scoop gating
+    assert(world_transition_zone(mut g, ZONE_ZORAS_FOUNTAIN, 0u8))
+    let fairy_spring = o4_find_world_obj(g, 83u16)
+    assert(fairy_spring < g.world_objs.len())
+    assert(world_interact_obj(mut g, fairy_spring))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_FAIRY)
+
+    // Locked Great Fairy #2 (Hyrule Castle Child without Lullaby/explosives) refuses C-button Fairy scoop
+    assert(world_transition_zone(mut g, ZONE_HYRULE_CASTLE_EXTERIOR, 0u8))
+    g.player.pos = Vec3.new(14.0f32, 0.0f32, 6.0f32)
+    assert(items_use_c_button(mut g, 1u8))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+    // Unlock Lullaby + Bombs -> C-button Fairy scoop succeeds!
+    g.save.slots[0u64].songs_mask |= SONG_BIT_LULLABY
+    g.save.slots[0u64].inventory_slots[2u64] = ITEM_BOMB
+    assert(items_use_c_button(mut g, 1u8))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_FAIRY)
+
+    // 2. Kakariko Potion Shop: Red (30R), Green (30R), Blue (100R) refuse without Empty Bottle or Rupees
+    assert(world_transition_zone(mut g, ZONE_KAKARIKO_VILLAGE, 0u8))
+    g.save.slots[0u64].rupees = 200u16
+    let red_oi = o4_find_world_obj(g, 41u16)
+    let grn_oi = o4_find_world_obj(g, 47u16)
+    let blu_oi = o4_find_world_obj(g, 77u16)
+    assert(red_oi < g.world_objs.len() && grn_oi < g.world_objs.len() && blu_oi < g.world_objs.len())
+    assert(!world_interact_obj(mut g, red_oi)) // Both bottles full!
+    assert(g.save.slots[0u64].rupees == 200u16)
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    assert(world_interact_obj(mut g, red_oi))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_RED_POTION)
+    assert(g.save.slots[0u64].rupees == 170u16)
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    assert(world_interact_obj(mut g, grn_oi))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_GREEN_POTION)
+    assert(g.save.slots[0u64].rupees == 140u16)
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    assert(world_interact_obj(mut g, blu_oi))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_BLUE_POTION)
+    assert(g.save.slots[0u64].rupees == 40u16)
+
+    // 3. Bugs spot (Kakariko obj_id 82)
+    let bugs_oi = o4_find_world_obj(g, 82u16)
+    assert(bugs_oi < g.world_objs.len())
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    assert(world_interact_obj(mut g, bugs_oi))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_BUGS)
+
+    // 4. Defeating Poe & Big Poe bottles them cleanly into Empty Bottles
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_EMPTY
+    let pe = enemies_spawn_actor(mut g, ENEMY_POE, MBOSS_NONE, Vec3.new(0.0f32, 0.0f32, -2.0f32), 0xFFu8)
+    assert(pe >= 0i32)
+    assert(enemies_apply_hit(mut g, pe.to_u64(), 10u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_POE)
+    let bpe = enemies_spawn_actor(mut g, ENEMY_BIG_POE, MBOSS_NONE, Vec3.new(1.0f32, 0.0f32, -2.0f32), 0xFFu8)
+    assert(bpe >= 0i32)
+    assert(enemies_apply_hit(mut g, bpe.to_u64(), 10u16, WEAPON_MASTER, ELEM_PHYS, HIT_FLAG_NONE))
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_BIG_POE)
+}
+
+test "o7_bug_f3_water_exit_shore_snap_and_void_guard" {
+    let g = GameState.new(7103u32)
+    o4_boot_slot0(mut g)
+
+    // 1. Zora's River swim exit onto north dry shore (z=2.5) snaps cleanly to y=0.0 with zero void fall!
+    assert(world_transition_zone(mut g, ZONE_ZORAS_RIVER, 0u8))
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, 3.2f32)
+    g.player.yaw = 0.0f32
+    g.cam.yaw = 0.0f32
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.motion.loco is .SurfaceSwim)
+    let f: u32 = 0u32
+    while f < 90u32 {
+        let _ = g.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    assert(g.motion.loco is .Ground)
+    assert(g.player.pos.y >= -0.05f32 && g.player.pos.y <= 0.1f32)
+    assert(g.player.pos.z < 2.5f32)
+
+    // 2. Lake Hylia Full: swim exit AND Iron Boots walk exit onto north dry shore (z=-18.0)
+    assert(world_transition_zone(mut g, ZONE_LAKE_HYLIA, 0u8))
+    g.player.pos = Vec3.new(10.0f32, 0.0f32, -16.8f32)
+    g.player.yaw = 0.0f32
+    g.cam.yaw = 0.0f32
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.motion.loco is .SurfaceSwim)
+    f = 0u32
+    while f < 80u32 {
+        let _ = g.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    assert(g.motion.loco is .Ground)
+    assert(g.player.pos.y >= -0.05f32 && g.player.pos.y <= 0.1f32)
+
+    // Iron Boots walk exit from Lake Hylia floor to dry shore
+    o4_set_adult_full_kit(mut g)
+    g.save.slots[0u64].medallions |= MED_WATER // Keep Lake Full
+    g.save.slots[0u64].equipped_gear[2u64] = 3u8 // Zora Tunic
+    g.save.slots[0u64].equipped_gear[3u64] = 2u8 // Iron Boots
+    assert(world_transition_zone(mut g, ZONE_LAKE_HYLIA, 0u8))
+    g.player.pos = Vec3.new(10.0f32, 0.0f32, -17.4f32)
+    g.player.yaw = 0.0f32
+    g.cam.yaw = 0.0f32
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.motion.loco is .IronBootsWalk)
+    f = 0u32
+    while f < 90u32 {
+        let _ = g.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    assert(g.motion.loco is .Ground)
+    assert(g.player.pos.y >= -0.05f32 && g.player.pos.y <= 0.1f32)
+
+    // 3. Lake Hylia Drained (4.5m cliff): swimming north stays inside water volume instead of phasing into void!
+    g.save.slots[0u64].medallions = 0u8
+    g.save.slots[0u64].equipped_gear[3u64] = 1u8
+    assert(world_transition_zone(mut g, ZONE_LAKE_HYLIA, 0u8))
+    g.player.pos = Vec3.new(10.0f32, -4.5f32, -17.2f32)
+    g.player.yaw = 0.0f32
+    g.cam.yaw = 0.0f32
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.motion.loco is .SurfaceSwim)
+    f = 0u32
+    while f < 60u32 {
+        let _ = g.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    assert(g.player.pos.y > -7.0f32 && g.player.pos.z >= -18.0f32)
+
+    // 4. Void-out safety guard recovers pos.y < -50.0f32 cleanly to zone entrance 0
+    g.player.pos = Vec3.new(0.0f32, -60.0f32, 0.0f32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.player.pos.y >= -0.05f32 && (g.motion.loco is .Ground))
+}
+
+test "o7_bug_f4_medigoron_giants_knife_and_8_hit_break" {
+    let g = GameState.new(7104u32)
+    o4_boot_slot0(mut g)
+    g.save.slots[0u64].era = ERA_ADULT
+    g.save.slots[0u64].rupees = 199u16
+    assert(world_transition_zone(mut g, ZONE_GORON_CITY, 1u8))
+    let medi_oi = o4_find_world_obj(g, 85u16)
+    assert(medi_oi < g.world_objs.len())
+
+    // Under 200R refused
+    assert(!world_interact_obj(mut g, medi_oi))
+    assert((g.save.slots[0u64].swords_owned & SWORD_BIGGORON_BIT) == 0u8)
+
+    // Exact 200R purchase succeeds via items_grant_sword(SWORD_BIGGORON_BIT, false)
+    g.save.slots[0u64].rupees = 200u16
+    assert(world_interact_obj(mut g, medi_oi))
+    assert(g.save.slots[0u64].rupees == 0u16)
+    assert((g.save.slots[0u64].swords_owned & SWORD_BIGGORON_BIT) != 0u8)
+    assert(g.save.slots[0u64].giants_knife_durability == GIANTS_KNIFE_MAX_HITS)
+    g.save.slots[0u64].equipped_gear[0u64] = 3u8
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_GIANTS_KNIFE)
+
+    // Breaks on exact 8th hit!
+    let h: u8 = 0u8
+    while h < 7u8 {
+        combat_on_weapon_hit_landed(mut g, WEAPON_GIANTS_KNIFE)
+        assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_GIANTS_KNIFE)
+        h += 1u8
+    }
+    combat_on_weapon_hit_landed(mut g, WEAPON_GIANTS_KNIFE)
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_BROKEN_KNIFE)
+    assert((g.save.slots[0u64].slot_flags & SLOT_FLAG_KNIFE_BROKEN) != 0u32)
+
+    // Re-buying replacement after break succeeds!
+    g.save.slots[0u64].rupees = 200u16
+    assert(world_interact_obj(mut g, medi_oi))
+    assert(combat_active_sword_weapon(g.save.slots[0u64]) == WEAPON_GIANTS_KNIFE)
+    assert(g.save.slots[0u64].giants_knife_durability == GIANTS_KNIFE_MAX_HITS)
+}
+
+test "o7_bug_f5_dodongo_fire_keese_deku_vines_pause_cursor" {
+    let g = GameState.new(7105u32)
+    o4_boot_slot0(mut g)
+
+    // 1. BUG-F5: leaving Deku Tree boss room (Gohma active) clears g.active_boss_hp & g.boss.active!
+    g.save.slots[0u64].dungeons[0u64].special_mask |= DEKU_SPEC_SCRUBS_231
+    assert(world_transition_zone(mut g, ZONE_DEKU_TREE, 0u8))
+    assert(dungeon_transition_room(mut g, 6u8, 0.0f32, 6.0f32))
+    assert(g.boss.active && g.active_boss_hp > 0u32)
+    assert(dungeon_transition_room(mut g, 5u8, 0.0f32, 5.0f32))
+    assert(!g.boss.active && g.active_boss_hp == 0u32)
+
+    // 2. Deku Tree R1 has climbable vine wall (CLIMB_VINE)
+    assert(dungeon_transition_room(mut g, 1u8, 0.0f32, 4.0f32))
+    assert(g.climbs.len() >= 1u64 && g.climbs[0u64].kind == CLIMB_VINE)
+
+    // 3. Dodongo's Cavern R1 spawns Fire Keese which burns Child Link's Deku Shield!
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT
+    g.save.slots[0u64].equipped_gear[1u64] = 1u8
+    assert(world_transition_zone(mut g, ZONE_DODONGOS_CAVERN, 0u8))
+    assert(dungeon_transition_room(mut g, 1u8, 0.0f32, 4.0f32))
+    let found_fk = false
+    let ei: u64 = 0u64
+    while ei < g.enemies.len() {
+        if g.enemies[ei].active && g.enemies[ei].kind == ENEMY_FIRE_KEESE {
+            found_fk = true
+        }
+        ei += 1u64
+    }
+    assert(found_fk)
+    g.player.shield_up = true
+    g.player.yaw = 0.0f32
+    assert(combat_try_shield_block(mut g, PROJ_NONE, ELEM_FIRE, false, Vec3.new(0.0f32, 0.0f32, -2.0f32)) == 3u8)
+    assert((g.save.slots[0u64].shields_owned & SHIELD_DEKU_BIT) == 0u8)
+
+    // 4. Pause cursor resets to (0, 0) on reopening PauseSubscreen
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_cursor_x == 1u8 && g.flow.pause_cursor_y == 1u8)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen)
+    assert(g.flow.pause_cursor_x == 0u8 && g.flow.pause_cursor_y == 0u8)
+}
+

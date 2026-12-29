@@ -1,0 +1,152 @@
+namespace ocarina.wasm
+
+priv struct Engine {
+    state: ocarina.core.GameState,
+}
+
+@export("ocarina_abi_version")
+pub fn ocarina_abi_version() -> u32 {
+    ocarina.core.ABI_VERSION
+}
+
+@export("ocarina_init")
+pub fn ocarina_init(seed: u32) -> u64 {
+    match std.hot.try_box_new<Engine>(Engine { state: ocarina.core.GameState.new(seed) }) {
+        .Ok(handle) => handle
+        .Err(_) => 0u64
+    }
+}
+
+@export("ocarina_reset")
+pub fn ocarina_reset(handle: u64, seed: u32, hard: u32) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    eng.state.reset(seed, hard)
+}
+
+@export("ocarina_destroy")
+pub fn ocarina_destroy(handle: u64) -> u32 {
+    if std.hot.try_box_drop<Engine>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("ocarina_step_frame")
+pub fn ocarina_step_frame(handle: u64, buttons: u32, stick_x: i32, stick_y: i32) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    eng.state.step_frame(buttons, stick_x, stick_y)
+}
+
+@export("ocarina_framebuffer_width")
+pub fn ocarina_framebuffer_width() -> u32 {
+    ocarina.core.FB_WIDTH
+}
+
+@export("ocarina_framebuffer_height")
+pub fn ocarina_framebuffer_height() -> u32 {
+    ocarina.core.FB_HEIGHT
+}
+
+@export("ocarina_framebuffer_len")
+pub fn ocarina_framebuffer_len() -> u32 {
+    ocarina.core.FB_BYTES
+}
+
+@export("ocarina_render_rgba")
+pub fn ocarina_render_rgba(handle: u64, mut out_rgba: [u8]) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    let len = out_rgba.len()
+    eng.state.render_rgba(mut out_rgba[0u64..len])
+}
+
+@export("ocarina_audio_sample_rate")
+pub fn ocarina_audio_sample_rate() -> u32 {
+    ocarina.core.AUDIO_SAMPLE_RATE
+}
+
+@export("ocarina_audio_samples_per_frame")
+pub fn ocarina_audio_samples_per_frame() -> u32 {
+    ocarina.core.AUDIO_SAMPLES_PER_FRAME
+}
+
+@export("ocarina_drain_audio")
+pub fn ocarina_drain_audio(handle: u64, mut out_pcm: [f32]) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    let len = out_pcm.len()
+    eng.state.drain_audio(mut out_pcm[0u64..len])
+}
+
+@export("ocarina_save_max_len")
+pub fn ocarina_save_max_len() -> u32 {
+    ocarina.core.SAVE_RAM_BYTES
+}
+
+@export("ocarina_save_export")
+pub fn ocarina_save_export(handle: u64, mut out_sram: [u8]) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    let len = out_sram.len()
+    eng.state.export_save(mut out_sram[0u64..len])
+}
+
+@export("ocarina_save_load")
+pub fn ocarina_save_load(handle: u64, sram: [u8]) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    let len = sram.len()
+    eng.state.load_save(sram[0u64..len])
+}
+
+@export("ocarina_is_save_dirty")
+pub fn ocarina_is_save_dirty(handle: u64) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    if eng.state.is_save_dirty() { 1u32 } else { 0u32 }
+}
+
+@export("ocarina_clear_save_dirty")
+pub fn ocarina_clear_save_dirty(handle: u64) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    eng.state.clear_save_dirty()
+    1u32
+}
+
+@export("ocarina_read_telemetry")
+pub fn ocarina_read_telemetry(handle: u64, mut out_u32: [u32]) -> u32 {
+    let .Some(eng) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move eng) }
+    let len = out_u32.len()
+    eng.state.read_telemetry(mut out_u32[0u64..len])
+}
+
+/// Keep-alive export anchor referencing all 18 sibling @export functions inside a magic guard.
+@export("ocarina_root")
+pub fn ocarina_root(flag: u32) -> u32 {
+    if flag == ocarina.core.ROOT_MAGIC {
+        let h = ocarina_init(1u32)
+        let _ = ocarina_abi_version()
+        let _ = ocarina_reset(h, 1u32, 0u32)
+        let _ = ocarina_step_frame(h, 0u32, 0i32, 0i32)
+        let _ = ocarina_framebuffer_width()
+        let _ = ocarina_framebuffer_height()
+        let _ = ocarina_framebuffer_len()
+        let rgba: [u8; 1] = [0u8]
+        let _ = ocarina_render_rgba(h, mut rgba)
+        let _ = ocarina_audio_sample_rate()
+        let _ = ocarina_audio_samples_per_frame()
+        let pcm: [f32; 1] = [0.0f32]
+        let _ = ocarina_drain_audio(h, mut pcm)
+        let _ = ocarina_save_max_len()
+        let sram: [u8; 1] = [0u8]
+        let _ = ocarina_save_export(h, mut sram)
+        let _ = ocarina_save_load(h, sram)
+        let _ = ocarina_is_save_dirty(h)
+        let _ = ocarina_clear_save_dirty(h)
+        let tel: [u32; 1] = [0u32]
+        let _ = ocarina_read_telemetry(h, mut tel)
+        let _ = ocarina_destroy(h)
+    }
+    ocarina.core.ROOT_MAGIC
+}

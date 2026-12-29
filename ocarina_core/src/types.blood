@@ -1,0 +1,1229 @@
+namespace ocarina.core
+
+// Canonical 33-variant ZoneId matching PROJECT.md § Interface Contracts #3 (0..=32)
+@derive(Copy, Eq)
+pub enum ZoneId {
+    KokiriForest,
+    LostWoods,
+    SacredForestMeadow,
+    HyruleField,
+    LonLonRanch,
+    CastleTownMarket,
+    TempleOfTime,
+    HyruleCastleExterior,
+    KakarikoVillage,
+    KakarikoGraveyard,
+    DeathMountainTrail,
+    GoronCity,
+    DeathMountainCrater,
+    ZorasRiver,
+    ZorasDomain,
+    ZorasFountain,
+    LakeHylia,
+    GerudoValley,
+    GerudosFortress,
+    HauntedWasteland,
+    DesertColossus,
+    GreatDekuTree,
+    DodongosCavern,
+    JabuJabusBelly,
+    IceCavern,
+    BottomOfTheWell,
+    ForestTemple,
+    FireTemple,
+    WaterTemple,
+    ShadowTemple,
+    SpiritTemple,
+    GerudosTrainingGround,
+    GanonsCastle,
+}
+
+pub fn ZoneId.to_u16(z: ZoneId) -> u16 {
+    match z {
+        .KokiriForest => ZONE_KOKIRI_FOREST
+        .LostWoods => ZONE_LOST_WOODS
+        .SacredForestMeadow => ZONE_SACRED_FOREST_MEADOW
+        .HyruleField => ZONE_HYRULE_FIELD
+        .LonLonRanch => ZONE_LON_LON_RANCH
+        .CastleTownMarket => ZONE_CASTLE_TOWN_MARKET
+        .TempleOfTime => ZONE_TEMPLE_OF_TIME
+        .HyruleCastleExterior => ZONE_HYRULE_CASTLE_EXTERIOR
+        .KakarikoVillage => ZONE_KAKARIKO_VILLAGE
+        .KakarikoGraveyard => ZONE_KAKARIKO_GRAVEYARD
+        .DeathMountainTrail => ZONE_DEATH_MOUNTAIN_TRAIL
+        .GoronCity => ZONE_GORON_CITY
+        .DeathMountainCrater => ZONE_DEATH_MOUNTAIN_CRATER
+        .ZorasRiver => ZONE_ZORAS_RIVER
+        .ZorasDomain => ZONE_ZORAS_DOMAIN
+        .ZorasFountain => ZONE_ZORAS_FOUNTAIN
+        .LakeHylia => ZONE_LAKE_HYLIA
+        .GerudoValley => ZONE_GERUDO_VALLEY
+        .GerudosFortress => ZONE_GERUDOS_FORTRESS
+        .HauntedWasteland => ZONE_HAUNTED_WASTELAND
+        .DesertColossus => ZONE_DESERT_COLOSSUS
+        .GreatDekuTree => ZONE_DEKU_TREE
+        .DodongosCavern => ZONE_DODONGOS_CAVERN
+        .JabuJabusBelly => ZONE_JABU_JABUS_BELLY
+        .IceCavern => ZONE_ICE_CAVERN
+        .BottomOfTheWell => ZONE_BOTTOM_OF_THE_WELL
+        .ForestTemple => ZONE_FOREST_TEMPLE
+        .FireTemple => ZONE_FIRE_TEMPLE
+        .WaterTemple => ZONE_WATER_TEMPLE
+        .ShadowTemple => ZONE_SHADOW_TEMPLE
+        .SpiritTemple => ZONE_SPIRIT_TEMPLE
+        .GerudosTrainingGround => ZONE_GERUDOS_TRAINING_GROUND
+        .GanonsCastle => ZONE_GANONS_CASTLE
+    }
+}
+
+pub fn ZoneId.to_u32(z: ZoneId) -> u32 {
+    z.to_u16().to_u32()
+}
+
+pub fn ZoneId.from_u16(v: u16) -> ZoneId {
+    match v {
+        0u16 => .KokiriForest
+        1u16 => .LostWoods
+        2u16 => .SacredForestMeadow
+        3u16 => .HyruleField
+        4u16 => .LonLonRanch
+        5u16 => .CastleTownMarket
+        6u16 => .TempleOfTime
+        7u16 => .HyruleCastleExterior
+        8u16 => .KakarikoVillage
+        9u16 => .KakarikoGraveyard
+        10u16 => .DeathMountainTrail
+        11u16 => .GoronCity
+        12u16 => .DeathMountainCrater
+        13u16 => .ZorasRiver
+        14u16 => .ZorasDomain
+        15u16 => .ZorasFountain
+        16u16 => .LakeHylia
+        17u16 => .GerudoValley
+        18u16 => .GerudosFortress
+        19u16 => .HauntedWasteland
+        20u16 => .DesertColossus
+        21u16 => .GreatDekuTree
+        22u16 => .DodongosCavern
+        23u16 => .JabuJabusBelly
+        24u16 => .IceCavern
+        25u16 => .BottomOfTheWell
+        26u16 => .ForestTemple
+        27u16 => .FireTemple
+        28u16 => .WaterTemple
+        29u16 => .ShadowTemple
+        30u16 => .SpiritTemple
+        31u16 => .GerudosTrainingGround
+        32u16 => .GanonsCastle
+        _ => .KokiriForest
+    }
+}
+
+pub fn ZoneId.is_dungeon(z: ZoneId) -> bool {
+    z.to_u16() >= ZONE_DEKU_TREE
+}
+
+pub fn ZoneId.is_flowing_time(z: ZoneId) -> bool {
+    match z {
+        .HyruleField => true
+        .DeathMountainTrail => true
+        .ZorasRiver => true
+        .LakeHylia => true
+        .GerudoValley => true
+        .DesertColossus => true
+        _ => false
+    }
+}
+
+pub fn ZoneId.is_indoor(z: ZoneId) -> bool {
+    if z.is_dungeon() {
+        return true
+    }
+    match z {
+        .TempleOfTime => true
+        .GoronCity => true
+        .ZorasDomain => true
+        _ => false
+    }
+}
+
+// Canonical 8 Game Modes (PROJECT.md § Interface Contracts #4 telemetry[0])
+@derive(Copy, Eq)
+pub enum GameMode {
+    Title,
+    FileSelect,
+    Playing,
+    PauseSubscreen,
+    DialogueCutscene,
+    OcarinaPlaying,
+    GameOver,
+    VictoryCredits,
+}
+
+pub fn GameMode.to_u32(m: GameMode) -> u32 {
+    match m {
+        .Title => 0u32
+        .FileSelect => 1u32
+        .Playing => 2u32
+        .PauseSubscreen => 3u32
+        .DialogueCutscene => 4u32
+        .OcarinaPlaying => 5u32
+        .GameOver => 6u32
+        .VictoryCredits => 7u32
+    }
+}
+
+// Canonical File Select Sub-States
+@derive(Copy, Eq)
+pub enum FileSelectSub {
+    SlotList,
+    NameEntry,
+    CopyPickSrc,
+    CopyPickDst,
+    ErasePickSlot,
+    EraseConfirm,
+    OptionsMenu,
+}
+
+// Canonical N64 Navi Z-Target Colors (PROJECT.md § Interface Contracts #4 telemetry[15])
+// 0=Off, 1=FreeSnap, 2=Blue[NPC/Sign], 3=Yellow[Enemy/Boss], 4=Green[Secret/Interactable]
+@derive(Copy, Eq)
+pub enum NaviColor {
+    Off,
+    FreeSnap,
+    Blue,
+    Yellow,
+    Green,
+}
+
+pub fn NaviColor.to_u32(n: NaviColor) -> u32 {
+    match n {
+        .Off => 0u32
+        .FreeSnap => 1u32
+        .Blue => 2u32
+        .Yellow => 3u32
+        .Green => 4u32
+    }
+}
+
+pub fn NaviColor.color_rgba(n: NaviColor) -> u32 {
+    match n {
+        .Blue => COL_NAVI_BLUE
+        .Yellow => COL_NAVI_YELLOW
+        .Green => COL_NAVI_GREEN
+        _ => COL_WHITE
+    }
+}
+
+// Canonical Context-A Actions (PROJECT.md § Interface Contracts #4 telemetry[19] b8..11)
+@derive(Copy, Eq)
+pub enum ContextAction {
+    None,
+    Roll,
+    Attack,
+    Check,
+    Speak,
+    Open,
+    Climb,
+    Grab,
+    Drop,
+    Throw,
+    SwimDive,
+    Mount,
+    PutAway,
+}
+
+pub fn ContextAction.to_u32(a: ContextAction) -> u32 {
+    match a {
+        .None => 0u32
+        .Roll => 1u32
+        .Attack => 2u32
+        .Check => 3u32
+        .Speak => 4u32
+        .Open => 5u32
+        .Climb => 6u32
+        .Grab => 7u32
+        .Drop => 8u32
+        .Throw => 9u32
+        .SwimDive => 10u32
+        .Mount => 11u32
+        .PutAway => 12u32
+    }
+}
+
+// All 11 Procedural Surface Patterns for 16px Perspective-Correct Rasterization
+@derive(Copy, Eq)
+pub enum SurfacePattern {
+    Solid,
+    Grass,
+    Brick,
+    StoneTile,
+    WaterAnim,
+    LavaAnim,
+    Sand,
+    WoodPlank,
+    CheckerTemple,
+    IceCrystal,
+    ShadowMiasma,
+}
+
+@derive(Copy, Eq)
+pub enum StickSpeedTier {
+    Idle,
+    Walk,
+    Run,
+}
+
+// O2 Locomotion, Carry, Camera & Environmental Hazard Enums (1 B each)
+@derive(Copy, Eq)
+pub enum PlayerLocomotion {
+    Ground,
+    SlopeSlide,
+    Roll,
+    Bonk,
+    Airborne,
+    LedgeHang,
+    LedgePullUp,
+    SideHop,
+    Backflip,
+    JumpAttack,
+    HoverFloat,
+    SurfaceSwim,
+    UnderwaterDive,
+    IronBootsWalk,
+    ClimbSurface,
+    BlockGrab,
+    MountedEpona,
+}
+
+@derive(Copy, Eq)
+pub enum CarryKind {
+    None,
+    Pot,
+    Rock,
+    HeavyRock,
+    BombFlower,
+    Cucco,
+    Ruto,
+}
+
+@derive(Copy, Eq)
+pub enum CameraMode {
+    Follow,
+    ZTarget,
+    FreeSnap,
+    FirstPerson,
+    EponaFollow,
+}
+
+@derive(Copy, Eq)
+pub enum EnvHazardKind {
+    None,
+    UnderwaterDrown,
+    VolcanicHeat,
+}
+
+// Value Structs <= 64 Bytes (@derive(Copy) verified for 0 large_copy_struct / unmarked_copy lints)
+
+// 12 B
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+// 64 B (exact Copy threshold)
+@derive(Copy)
+pub struct Mat4 {
+    pub m: [f32; 16],
+}
+
+// 48 B
+@derive(Copy)
+pub struct CameraBasis {
+    pub pos: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub fwd: Vec3,
+}
+
+// 16 B
+@derive(Copy)
+pub struct FrustumSphere {
+    pub cx: f32,
+    pub cy: f32,
+    pub cz: f32,
+    pub r: f32,
+}
+
+// 24 B
+@derive(Copy)
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+// 20 B
+@derive(Copy)
+pub struct ClipVert {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub u: f32,
+    pub v: f32,
+}
+
+// 20 B
+@derive(Copy)
+pub struct MeshVert {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub u: f32,
+    pub v: f32,
+}
+
+// 16 B (flags: b0 = double_sided, b1 = unlit; alpha_mode: 0=opaque, 1=50/50, 2=additive)
+@derive(Copy)
+pub struct MeshTri {
+    pub base_rgba: u32,
+    pub i0: u16,
+    pub i1: u16,
+    pub i2: u16,
+    pub flags: u16,
+    pub pattern: SurfacePattern,
+    pub alpha_mode: u8,
+    pub pad: u16,
+}
+
+// 48 B
+@derive(Copy)
+pub struct AlphaTri {
+    pub x0: f32,
+    pub y0: f32,
+    pub iz0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub iz1: f32,
+    pub x2: f32,
+    pub y2: f32,
+    pub iz2: f32,
+    pub z_avg: f32,
+    pub color: u32,
+    pub mode: u32,
+}
+
+// 32 B (flags: b0 = additive, b1 = depth_bias)
+@derive(Copy)
+pub struct BillboardCmd {
+    pub wx: f32,
+    pub wy: f32,
+    pub wz: f32,
+    pub half_w: f32,
+    pub half_h: f32,
+    pub z_view: f32,
+    pub tint_rgba: u32,
+    pub sprite_id: u16,
+    pub flags: u16,
+}
+
+// 52 B
+@derive(Copy)
+pub struct SkyLighting {
+    pub sun_dir: Vec3,
+    pub fog_start: f32,
+    pub inv_fog_span: f32,
+    pub night_factor: f32,
+    pub zenith_rgb: u32,
+    pub horizon_rgb: u32,
+    pub fog_rgb: u32,
+    pub sun_rgb: u32,
+    pub sky_amb_rgb: u32,
+    pub ground_amb_rgb: u32,
+    pub is_indoor: u32,
+}
+
+// 32 B
+@derive(Copy)
+pub struct InputState {
+    pub move_x: f32,
+    pub move_y: f32,
+    pub move_mag: f32,
+    pub raw_mag: f32,
+    pub prev_held: u16,
+    pub held: u16,
+    pub pressed: u16,
+    pub released: u16,
+    pub stick_x_i8: i8,
+    pub stick_y_i8: i8,
+    pub stick_dir_prev: u8,
+    pub stick_dir_cur: u8,
+    pub nav_pressed: u8,
+    pub nav_hold_frames: u8,
+    pub nav_held_prev: u8,
+    pub pad: u8,
+}
+
+// 5 B -> 5..8 B
+@derive(Copy, Eq)
+pub struct GlobalOptions {
+    pub sound_mode: u8,
+    pub z_target_mode: u8,
+    pub brightness: u8,
+    pub invert_aim_y: bool,
+    pub invert_cam_x: bool,
+}
+
+// 32 B
+@derive(Copy)
+pub struct TargetProp {
+    pub pos: Vec3,
+    pub radius: f32,
+    pub height: f32,
+    pub color: u32,
+    pub kind: u16,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub navi: NaviColor,
+    pub active: bool,
+}
+
+// 44 B
+@derive(Copy)
+pub struct PlayerState {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub stride_phase: f32,
+    pub roll_timer: u8,
+    pub sword_timer: u8,
+    pub invuln_timer: u8,
+    pub bonk_timer: u8,
+    pub shield_up: bool,
+    pub on_epona: bool,
+    pub lens_active: bool,
+    pub grounded: bool,
+    pub context_action: ContextAction,
+    pub haptic_pulse: bool,
+    pub minimap_visible: bool,
+    pub pad: u8,
+}
+
+// 60 B (sorted by alignment: 52B f32 + 2B u16 + 6B u8/bool/enum <= 64 B)
+@derive(Copy)
+pub struct CameraState {
+    pub pos: Vec3,
+    pub target: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub dist: f32,
+    pub letterbox_px: f32,
+    pub fp_yaw: f32,
+    pub fp_pitch: f32,
+    pub eye_y_smooth: f32,
+    pub idle_align_frames: u16,
+    pub z_navi: NaviColor,
+    pub z_locked: bool,
+    pub z_target_idx: u8,
+    pub z_snap_frames: u8,
+    pub cam_mode: CameraMode,
+    pub z_hold_was_down: bool,
+}
+
+// 56 B (32B f32/u32 + 10B u16 + 14B u8/bool/enum <= 64 B)
+@derive(Copy)
+pub struct PlayerMotion {
+    pub fall_start_y: f32,
+    pub water_surface_y: f32,
+    pub water_floor_y: f32,
+    pub ledge_top_y: f32,
+    pub action_dir_x: f32,
+    pub action_dir_z: f32,
+    pub last_ground_y: f32,
+    pub hazard_timer_frames: u32,
+    pub dive_breath_frames: u16,
+    pub action_timer: u16,
+    pub hover_frames: u16,
+    pub nayru_timer_frames: u16,
+    pub active_interact_idx: u16,
+    pub loco: PlayerLocomotion,
+    pub carry: CarryKind,
+    pub hazard_kind: EnvHazardKind,
+    pub coyote_frames: u8,
+    pub roll_buffer_frames: u8,
+    pub recovery_frames: u8,
+    pub swim_stroke_timer: u8,
+    pub tree_shake_pulse: u8,
+    pub was_grounded: bool,
+    pub sword_drawn: bool,
+    pub jump_attack_hit_active: bool,
+    pub carry_throw_flag: bool,
+    pub block_push_dir: u8,
+    pub c_up_active: bool,
+}
+
+// 52 B (36B f32 + 8B u16 + 8B u8/bool <= 64 B)
+@derive(Copy)
+pub struct EponaState {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub speed: f32,
+    pub stride_phase: f32,
+    pub boost_frames: u16,
+    pub regen_timer: u16,
+    pub summon_timer: u16,
+    pub zone_id: u16,
+    pub carrots: u8,
+    pub jump_frames: u8,
+    pub bow_cooldown: u8,
+    pub present: bool,
+    pub exhausted: bool,
+    pub bow_aiming: bool,
+    pub bow_shot_pulse: bool,
+    pub jumped_ranch_fence: bool,
+}
+
+// 48 B (24B f32/u32 + 12B u16 + 12B u8/bool <= 64 B)
+@derive(Copy)
+pub struct WorldRuntime {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub lw_audio_hint_gain: f32,
+    pub loaded_state_sig: u32,
+    pub loaded_zone_id: u16,
+    pub prev_zone_id: u16,
+    pub last_entrance_id: u16,
+    pub biggoron_trade_timer: u16,
+    pub guard_alert_frames: u16,
+    pub poe_guide_stage: u16,
+    pub loaded_era: u8,
+    pub lw_room: u8,
+    pub loaded_lw_room: u8,
+    pub portal_cooldown: u8,
+    pub castle_spotted_count: u8,
+    pub last_world_event_id: u8,
+    pub stalchild_spawn_active: bool,
+    pub drawbridge_raised: bool,
+    pub lake_drained: bool,
+    pub gerudo_bridge_broken: bool,
+    pub gerudo_jailed: bool,
+    pub title_scene_loaded: bool,
+}
+
+// 20 B Coarse Frustum Culling Chunk
+@derive(Copy)
+pub struct ZoneChunk {
+    pub sphere: FrustumSphere,
+    pub tri_start: u16,
+    pub tri_count: u16,
+}
+
+// 32 B Walkable Flat/Elevated/Sloped Floor & Road Slab
+@derive(Copy)
+pub struct RuntimeSlab {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub y0: f32,
+    pub slope_x: f32,
+    pub slope_z: f32,
+    pub surface_flags: u8,
+    pub active: bool,
+    pub pad: u16,
+}
+
+// 36 B Swim Water / Lava / Quicksand / River-Drop Volume
+@derive(Copy)
+pub struct RuntimeWater {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub surface_y: f32,
+    pub floor_y: f32,
+    pub current_vx: f32,
+    pub current_vz: f32,
+    pub kind: u8,
+    pub dst_zone: u8,
+    pub active: bool,
+    pub pad: u8,
+}
+
+// 36 B Climbable Ladder / Vine / Grate / Ledge Volume
+@derive(Copy)
+pub struct RuntimeClimb {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_y: f32,
+    pub max_y: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub normal_x: f32,
+    pub normal_z: f32,
+    pub kind: u8,
+    pub active: bool,
+    pub pad: u16,
+}
+
+// 44 B Strength-Gated Grid Push/Pull Block
+@derive(Copy)
+pub struct RuntimeBlock {
+    pub pos: Vec3,
+    pub half_ext: Vec3,
+    pub rail_min: f32,
+    pub rail_max: f32,
+    pub cur_offset: f32,
+    pub flag_id: u16,
+    pub collider_idx: u16,
+    pub rail_axis: u8,
+    pub strength_req: u8,
+    pub solved: bool,
+    pub active: bool,
+}
+
+// 32 B Lift/Throw/Drop/Glide Prop
+@derive(Copy)
+pub struct RuntimeLiftProp {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub reward_id: u16,
+    pub flag_id: u16,
+    pub kind: CarryKind,
+    pub strength_req: u8,
+    pub state: u8,
+    pub respawn_timer: u8,
+}
+
+// 28 B Epona Auto-Leap Fence / Chasm Barrier
+@derive(Copy)
+pub struct RuntimeJumpBarrier {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub top_y: f32,
+    pub normal_x: f32,
+    pub kind: u8,
+    pub axis: u8,
+    pub collider_idx: u8,
+    pub active: bool,
+}
+
+// 16 B Tree Trunk Collider (Roll Bonk & Shake Drop)
+@derive(Copy)
+pub struct RuntimeTree {
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+    pub flag_bit: u16,
+    pub drop_kind: u8,
+    pub shaken: bool,
+}
+
+// 28 B Bidirectional Zone / Lost Woods / Dungeon Seam Portal
+@derive(Copy)
+pub struct RuntimePortal {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub min_y: f32,
+    pub max_y: f32,
+    pub dst_zone: u8,
+    pub dst_entrance: u8,
+    pub gate_cond: u8,
+    pub flags: u8,
+}
+
+// 28 B Parallel Metadata to TargetProp (keeps TargetProp's 9 frozen fields untouched!)
+@derive(Copy)
+pub struct RuntimeWorldObj {
+    pub pos: Vec3,
+    pub radius: f32,
+    pub facing_yaw: f32,
+    pub obj_id: u16,
+    pub param: u16,
+    pub action: ContextAction,
+    pub obj_kind: u8,
+    pub target_idx: u8,
+    pub active: bool,
+}
+
+// 60 B (sorted by alignment: 3*u32 + 4*u16 + 2*[u8;8] + 22*u8/bool/enum <= 64 B)
+@derive(Copy)
+pub struct FlowState {
+    pub title_timer: u32,
+    pub credits_frame: u32,
+    pub clock_sub_accum: u32,
+    pub game_over_timer: u16,
+    pub dialogue_id: u16,
+    pub dialogue_timer: u16,
+    pub dialogue_min_frames: u16,
+    pub name_buf: [u8; 8],
+    pub ocarina_notes: [u8; 8],
+    pub fs_sub: FileSelectSub,
+    pub dialogue_return_mode: GameMode,
+    pub fs_cursor: u8,
+    pub name_target_slot: u8,
+    pub name_len: u8,
+    pub charset_cursor: u8,
+    pub copy_src_slot: u8,
+    pub copy_dst_slot: u8,
+    pub erase_target_slot: u8,
+    pub erase_confirm_yes: bool,
+    pub opt_row: u8,
+    pub fs_error_timer: u8,
+    pub pause_page: u8,
+    pub pause_cursor_x: u8,
+    pub pause_cursor_y: u8,
+    pub pause_save_prompt: bool,
+    pub save_prompt_cursor: u8,
+    pub game_over_cursor: u8,
+    pub ocarina_note_len: u8,
+    pub ocarina_active_note: u8,
+    pub song_flash_id: u8,
+    pub song_flash_timer: u8,
+}
+
+// 20 B
+@derive(Copy)
+pub struct FaroresWind {
+    pub pos_x: i32,
+    pub pos_y: i32,
+    pub pos_z: i32,
+    pub room_id: u16,
+    pub yaw: u16,
+    pub active: u8,
+    pub dungeon_id: u8,
+    pub pad0: u8,
+    pub pad1: u8,
+}
+
+// 56 B (6*u64 + 4*u8 -> padded to 56 B <= 64 B, stored inside heap Vec<DungeonRec>)
+@derive(Copy)
+pub struct DungeonRec {
+    pub chests_opened: u64,
+    pub switches: u64,
+    pub doors_unlocked: u64,
+    pub rooms_visited: u64,
+    pub collectibles: u64,
+    pub minibosses_cleared: u64,
+    pub dungeon_items: u8,
+    pub small_keys: u8,
+    pub small_keys_used: u8,
+    pub special_mask: u8,
+}
+
+// Non-Copy Heap-Backed Containers (Zero stack bloat, zero large_copy_struct lints)
+
+pub struct SaveSlot {
+    pub play_time_frames: u64,
+    pub saved_pos_x: i32,
+    pub saved_pos_y: i32,
+    pub saved_pos_z: i32,
+    pub slot_flags: u32,
+    pub farores_wind: FaroresWind,
+    pub death_count: u16,
+    pub spawn_zone_id: u16,
+    pub spawn_entrance_id: u16,
+    pub day_time: u16,
+    pub saved_yaw: u16,
+    pub hp_sixteenths: u16,
+    pub max_hp_sixteenths: u16,
+    pub rupees: u16,
+    pub skulltula_tokens: u16,
+    pub upgrades_packed: u16,
+    pub songs_mask: u16,
+    pub occupied: u8,
+    pub era: u8,
+    pub is_night: u8,
+    pub weather: u8,
+    pub quest_completed: u8,
+    pub epona_unlocked: u8,
+    pub heart_pieces_partial: u8,
+    pub magic: u8,
+    pub max_magic: u8,
+    pub giants_knife_durability: u8,
+    pub big_poe_count: u8,
+    pub magic_beans_bought: u8,
+    pub swords_owned: u8,
+    pub shields_owned: u8,
+    pub tunics_owned: u8,
+    pub boots_owned: u8,
+    pub equipped_mask_id: u8,
+    pub spiritual_stones: u8,
+    pub medallions: u8,
+    pub quest_misc: u8,
+    pub scarecrow_len: u8,
+    pub player_name: [u8; 8],
+    pub equipped_gear: [u8; 4],
+    pub child_buttons: [u8; 4],
+    pub adult_buttons: [u8; 4],
+    pub inventory_slots: [u8; 24],
+    pub ammo: [u8; 7],
+    pub scarecrow_notes: [u8; 8],
+    pub skulltula_bits: [u8; 16],
+    pub heart_piece_bits: [u8; 8],
+    pub milestone_bits: [u8; 8],
+    pub overworld_flags: [u8; 32],
+    pub story_flags: [u8; 32],
+    pub dungeons: Vec<DungeonRec>,
+}
+
+pub struct SaveData {
+    pub options: GlobalOptions,
+    pub last_active_slot: u32,
+    pub save_revision: u32,
+    pub slots: Vec<SaveSlot>,
+    pub slot_scratch: Vec<u8>,
+    pub dirty: bool,
+}
+
+pub struct Rasterizer {
+    pub fb_u32: Vec<u32>,
+    pub zbuf: Vec<f32>,
+    pub billboards: Vec<BillboardCmd>,
+    pub alpha_tris: Vec<AlphaTri>,
+    pub zone_verts: Vec<MeshVert>,
+    pub zone_tris: Vec<MeshTri>,
+    pub tris_submitted: u32,
+    pub tris_visible: u32,
+}
+
+// 24 B (20B u32/f32 + 4B u8/bool <= 64 B)
+@derive(Copy)
+pub struct BgmVoice {
+    pub phase: u32,
+    pub phase_inc: u32,
+    pub env_level: f32,
+    pub target_gain: f32,
+    pub pan: f32,
+    pub wave_id: u8,
+    pub env_stage: u8,
+    pub active: bool,
+    pub pad: u8,
+}
+
+// 40 B (36B u32/i32/f32 + 4B u8/bool <= 64 B)
+@derive(Copy)
+pub struct SfxVoice {
+    pub phase: u32,
+    pub phase_inc: u32,
+    pub pitch_slide: i32,
+    pub env_level: f32,
+    pub gain: f32,
+    pub atten: f32,
+    pub pan: f32,
+    pub samples_left: u32,
+    pub total_samples: u32,
+    pub cue_id: u8,
+    pub wave_id: u8,
+    pub priority: u8,
+    pub active: bool,
+}
+
+pub struct AudioState {
+    pub pcm_ring: Vec<f32>,
+    pub reverb_buf: Vec<f32>,
+    pub bgm_voices: Vec<BgmVoice>,
+    pub sfx_voices: Vec<SfxVoice>,
+    pub ring_read: u64,
+    pub ring_write: u64,
+    pub ring_count: u64,
+    pub reverb_pos: u64,
+    pub sample_clock: u64,
+    pub lfsr: u32,
+    pub phase_oca_0: u32,
+    pub phase_oca_1: u32,
+    pub phase_lfo: u32,
+    pub bgm_step_accum: u32,
+    pub fanfare_samples_left: u32,
+    pub oca_env: f32,
+    pub oca_last_hz: f32,
+    pub combat_mix: f32,
+    pub track_gain_smooth: f32,
+    pub prev_voice_sum: f32,
+    pub lpf_y1: f32,
+    pub dc_x1: f32,
+    pub dc_y1: f32,
+    pub last_stereo_l: f32,
+    pub last_stereo_r: f32,
+    pub crossfade_left: u16,
+    pub bgm_step: u16,
+    pub low_hp_timer: u16,
+    pub cur_track_id: u8,
+    pub prev_track_id: u8,
+    pub fanfare_track_id: u8,
+    pub last_sfx_cue: u8,
+    pub sfx_steal_rr: u8,
+    pub sound_mode: u8,
+    pub pad0: u8,
+    pub pad1: u8,
+}
+
+// 36 B (8B u32 + 28B u8/bool <= 64 B) Active Dungeon Runtime State
+@derive(Copy)
+pub struct DungeonRuntime {
+    pub loaded_dungeon_sig: u32,
+    pub room_flags: u32,
+    pub active_dungeon_idx: u8,
+    pub loaded_dungeon_idx: u8,
+    pub room_id: u8,
+    pub loaded_room_id: u8,
+    pub prev_room_id: u8,
+    pub water_level: u8,
+    pub twisted_mask: u8,
+    pub mirror_beam_mask: u8,
+    pub sage_barriers_mask: u8,
+    pub scrub_seq_step: u8,
+    pub ruto_checkpoint_room: u8,
+    pub room_enemies_alive: u8,
+    pub active_boss_id: u8,
+    pub active_miniboss_id: u8,
+    pub door_cooldown: u8,
+    pub tower_floor: u8,
+    pub last_event_id: u8,
+    pub active_door_count: u8,
+    pub active_chest_count: u8,
+    pub active_switch_count: u8,
+    pub ruto_carried: bool,
+    pub ruto_on_switch: bool,
+    pub no_fall_damage_room: bool,
+    pub in_collapse_escape: bool,
+    pub collapse_escaped: bool,
+    pub lens_hidden_visible: bool,
+    pub pad0: u8,
+    pub pad1: u8,
+}
+
+// 32 B Active Dungeon Door Trigger & Lock Metadata
+@derive(Copy)
+pub struct RuntimeDungeonDoor {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub dst_x: f32,
+    pub dst_z: f32,
+    pub dst_room: u8,
+    pub door_kind: u8,
+    pub door_bit: u8,
+    pub param: u8,
+    pub req_item: u8,
+    pub wall_side: u8,
+    pub unlocked: bool,
+    pub active: bool,
+}
+
+// 20 B Active Dungeon Chest Metadata
+@derive(Copy)
+pub struct RuntimeDungeonChest {
+    pub pos: Vec3,
+    pub chest_bit: u8,
+    pub reward_kind: u8,
+    pub reward_param: u8,
+    pub cond_kind: u8,
+    pub cond_param: u8,
+    pub opened: bool,
+    pub visible: bool,
+    pub pad: u8,
+}
+
+// 20 B Active Dungeon Switch / Puzzle / Boss Trigger Metadata
+@derive(Copy)
+pub struct RuntimeDungeonSwitch {
+    pub pos: Vec3,
+    pub switch_bit: u8,
+    pub switch_kind: u8,
+    pub param: u8,
+    pub req_item: u8,
+    pub triggered: bool,
+    pub active: bool,
+    pub pad0: u8,
+    pub pad1: u8,
+}
+
+// ============================================================================
+// O4 COMBAT, OCARINA, PROJECTILE, BESTIARY & BOSS STRUCTS (ALL Copy <= 64 B!)
+// ============================================================================
+
+// 40 B (12*u16 = 24 B + 16*u8/bool = 16 B <= 64 B)
+@derive(Copy)
+pub struct CombatState {
+    pub burn_timer: u16,
+    pub freeze_timer: u16,
+    pub redead_freeze_timer: u16,
+    pub grab_mash_count: u16,
+    pub grab_mash_target: u16,
+    pub grab_enemy_idx: u16,
+    pub hitstop_frames: u16,
+    pub din_fire_timer: u16,
+    pub deku_nut_flash_timer: u16,
+    pub lens_drain_accum: u16,
+    pub spin_charge_frames: u16,
+    pub like_like_swallow_timer: u16,
+    pub stolen_shield_bit: u8,
+    pub stolen_tunic_bit: u8,
+    pub stolen_enemy_idx: u8,
+    pub combo_step: u8,
+    pub combo_window: u8,
+    pub swing_seq: u8,
+    pub active_attack_dmg: u8,
+    pub active_attack_weapon: u8,
+    pub mirror_charge_elem: u8,
+    pub mirror_charge_count: u8,
+    pub deku_stick_lit_timer: u8,
+    pub sword_disabled_timer: u8,
+    pub b_was_held: bool,
+    pub empty_bottle_swing_timer: u8,
+    pub pad0: u8,
+    pub pad1: u8,
+}
+
+// 36 B (3*f32 = 12 B + 4*u16 = 8 B + 16*u8/i8/bool = 16 B <= 64 B)
+@derive(Copy)
+pub struct OcarinaState {
+    pub pitch_bend_st: f32,
+    pub vibrato_depth: f32,
+    pub current_freq_hz: f32,
+    pub last_song_bit: u16,
+    pub pending_warp_zone: u16,
+    pub sustain_frames: u16,
+    pub reprise_timer: u16,
+    pub last_note_semitone: i8,
+    pub pending_warp_ent: u8,
+    pub pending_warp_song_id: u8,
+    pub last_recognized_song_id: u8,
+    pub flat_held: bool,
+    pub sharp_held: bool,
+    pub vibrato_l_held: bool,
+    pub scarecrow_summoned: bool,
+    pub warp_confirm_active: bool,
+    pub warp_confirm_yes: bool,
+    pub scarecrow_compose_mode: bool,
+    pub pad0: u8,
+    pub pad1: u8,
+    pub pad2: u8,
+    pub pad3: u8,
+    pub pad4: u8,
+}
+
+// 52 B (10*f32 = 40 B + 2*u16 = 4 B + 8*u8/bool = 8 B <= 64 B)
+@derive(Copy)
+pub struct Projectile {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub origin: Vec3,
+    pub radius: f32,
+    pub timer: u16,
+    pub max_range_dm: u16,
+    pub kind: u8,
+    pub owner: u8,
+    pub dmg: u8,
+    pub elem: u8,
+    pub state: u8,
+    pub volley_count: u8,
+    pub active: bool,
+    pub pad: u8,
+}
+
+// 60 B (9*f32 = 36 B + 5*u16 = 10 B + 12*u8/bool = 12 B -> 60 B <= 64 B)
+@derive(Copy)
+pub struct EnemyActor {
+    pub pos: Vec3,
+    pub home: Vec3,
+    pub vel_x: f32,
+    pub vel_z: f32,
+    pub yaw: f32,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub state_timer: u16,
+    pub stun_timer: u16,
+    pub revive_timer: u16,
+    pub kind: u8,
+    pub miniboss_id: u8,
+    pub ai_state: u8,
+    pub flags: u8,
+    pub target_idx: u8,
+    pub partner_idx: u8,
+    pub hurt_timer: u8,
+    pub last_hit_seq: u8,
+    pub dmg_sixteenths: u8,
+    pub stolen_mask: u8,
+    pub active: bool,
+    pub pad: u8,
+}
+
+// 56 B (7*f32 = 28 B + 6*u16 = 12 B + 14*u8/bool = 14 B -> 56 B <= 64 B)
+@derive(Copy)
+pub struct BossState {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub phase_timer: u16,
+    pub stun_timer: u16,
+    pub hand_l_timer: u16,
+    pub hand_r_timer: u16,
+    pub boss_id: u8,
+    pub phase: u8,
+    pub substate: u8,
+    pub sub_count: u8,
+    pub hand_l_hp: u8,
+    pub hand_r_hp: u8,
+    pub eye_color: u8,
+    pub target_idx: u8,
+    pub hurt_timer: u8,
+    pub last_hit_seq: u8,
+    pub volley_count: u8,
+    pub active_elem: u8,
+    pub flags: u8,
+    pub active: bool,
+}
+
+pub struct GameState {
+    pub frame_count: u64,
+    pub seed: u32,
+    pub active_boss_hp: u32,
+    pub collapse_timer_frames: u32,
+    pub zone_id: u16,
+    pub active_slot: u8,
+    pub mode: GameMode,
+    pub input: InputState,
+    pub flow: FlowState,
+    pub player: PlayerState,
+    pub motion: PlayerMotion,
+    pub epona: EponaState,
+    pub cam: CameraState,
+    pub world: WorldRuntime,
+    pub dungeon: DungeonRuntime,
+    pub combat: CombatState,
+    pub ocarina: OcarinaState,
+    pub boss: BossState,
+    pub save: SaveData,
+    pub raster: Rasterizer,
+    pub audio: AudioState,
+    pub colliders: Vec<Aabb>,
+    pub targets: Vec<TargetProp>,
+    pub zone_chunks: Vec<ZoneChunk>,
+    pub slabs: Vec<RuntimeSlab>,
+    pub waters: Vec<RuntimeWater>,
+    pub climbs: Vec<RuntimeClimb>,
+    pub push_blocks: Vec<RuntimeBlock>,
+    pub lift_props: Vec<RuntimeLiftProp>,
+    pub jump_barriers: Vec<RuntimeJumpBarrier>,
+    pub trees: Vec<RuntimeTree>,
+    pub portals: Vec<RuntimePortal>,
+    pub world_objs: Vec<RuntimeWorldObj>,
+    pub dungeon_doors: Vec<RuntimeDungeonDoor>,
+    pub dungeon_chests: Vec<RuntimeDungeonChest>,
+    pub dungeon_switches: Vec<RuntimeDungeonSwitch>,
+    pub enemies: Vec<EnemyActor>,
+    pub projectiles: Vec<Projectile>,
+}

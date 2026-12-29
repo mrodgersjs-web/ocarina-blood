@@ -1,0 +1,2695 @@
+namespace ocarina.core
+
+// Milestone O1 Native Verification & Property Test Suite (34 Tests)
+// Includes @budget(max_heap_allocs: 0) private test wrapper (NEVER placed on production src/ fns)
+
+priv fn test_enter_playing_slot0(mut g: GameState) {
+    // Title -> START -> FileSelect -> A (empty slot 0) -> START (create "LINK") -> A (enter Playing)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+}
+
+test "constants_zone_ids_and_struct_sizes" {
+    assert(ABI_VERSION == 1u32)
+    assert(FB_WIDTH == 320u32)
+    assert(FB_HEIGHT == 240u32)
+    assert(FB_BYTES == 307200u32)
+    assert(AUDIO_SAMPLE_RATE == 48000u32)
+    assert(AUDIO_SAMPLES_PER_FRAME == 800u32)
+    assert(SAVE_RAM_BYTES == 4096u32)
+    assert(BTN_A == 0x0001u16)
+    assert(BTN_D_RIGHT == 0x2000u16)
+    assert(BTN_VALID_MASK == 0x3FFFu16)
+
+    // Verify all 33 canonical ZoneIds (21 Overworld + 12 Dungeons)
+    let z: u16 = 0u16
+    while z < ZONE_COUNT {
+        let zid = ZoneId.from_u16(z)
+        assert(zid.to_u16() == z)
+        if z < ZONE_DEKU_TREE {
+            assert(!zid.is_dungeon())
+        } else {
+            assert(zid.is_dungeon())
+        }
+        assert(zid.is_flowing_time() == is_flowing_time_zone(z))
+        z += 1u16
+    }
+
+    // Verify all @derive(Copy) structs are <= 64 bytes (zero large_copy_struct lint)
+    assert(std.mem.size_of<Vec3>() <= 64u64)
+    assert(std.mem.size_of<Mat4>() == 64u64)
+    assert(std.mem.size_of<CameraBasis>() == 48u64)
+    assert(std.mem.size_of<FrustumSphere>() <= 64u64)
+    assert(std.mem.size_of<Aabb>() <= 64u64)
+    assert(std.mem.size_of<ClipVert>() <= 64u64)
+    assert(std.mem.size_of<MeshVert>() <= 64u64)
+    assert(std.mem.size_of<MeshTri>() <= 64u64)
+    assert(std.mem.size_of<AlphaTri>() == 48u64)
+    assert(std.mem.size_of<BillboardCmd>() <= 64u64)
+    assert(std.mem.size_of<SkyLighting>() <= 64u64)
+    assert(std.mem.size_of<InputState>() <= 64u64)
+    assert(std.mem.size_of<GlobalOptions>() <= 64u64)
+    assert(std.mem.size_of<TargetProp>() <= 64u64)
+    assert(std.mem.size_of<PlayerState>() <= 64u64)
+    assert(std.mem.size_of<CameraState>() <= 64u64)
+    assert(std.mem.size_of<FlowState>() <= 64u64)
+    assert(std.mem.size_of<FaroresWind>() <= 64u64)
+    assert(std.mem.size_of<DungeonRec>() <= 64u64)
+
+    // Exhaustive GlobalOptions 128-state bit-pack round-trip
+    let sm: u8 = 0u8
+    while sm < 4u8 {
+        let zm: u8 = 0u8
+        while zm < 2u8 {
+            let br: u8 = 0u8
+            while br < 4u8 {
+                let ia: u8 = 0u8
+                while ia < 2u8 {
+                    let ic: u8 = 0u8
+                    while ic < 2u8 {
+                        let opt = GlobalOptions {
+                            sound_mode: sm,
+                            z_target_mode: zm,
+                            brightness: br,
+                            invert_aim_y: ia != 0u8,
+                            invert_cam_x: ic != 0u8,
+                        }
+                        let packed = opt.pack()
+                        assert((packed & GLOBAL_OPTIONS_RESERVED_MASK) == 0u16)
+                        let unpacked = GlobalOptions.unpack(packed)
+                        assert(unpacked == opt)
+                        ic += 1u8
+                    }
+                    ia += 1u8
+                }
+                br += 1u8
+            }
+            zm += 1u8
+        }
+        sm += 1u8
+    }
+}
+
+test "math3d_vec3_mat4_and_frustum_cull" {
+    let vx = Vec3.new(1.0f32, 0.0f32, 0.0f32)
+    let vy = Vec3.new(0.0f32, 1.0f32, 0.0f32)
+    let vz = Vec3.cross(vx, vy)
+    assert(std.f32.abs(vz.z - 1.0f32) < 1.0e-5f32)
+    assert(std.f32.abs(Vec3.dot(vx, vy)) < 1.0e-5f32)
+
+    // Camera at origin looking North (-Z): North (0,0,-5) -> view (+z=5), East (+2,0,-5) -> (+x=2)
+    let cam = CameraBasis.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let vn = cam.world_to_view(Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let ve = cam.world_to_view(Vec3.new(2.0f32, 1.0f32, -5.0f32))
+    assert(std.f32.abs(vn.z - 5.0f32) < 1.0e-4f32)
+    assert(std.f32.abs(ve.x - 2.0f32) < 1.0e-4f32)
+    assert(std.f32.abs(ve.y - 1.0f32) < 1.0e-4f32)
+
+    let m_view = Mat4.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let m_ve = m_view.transform_point(Vec3.new(2.0f32, 1.0f32, -5.0f32))
+    assert(std.f32.abs(m_ve.x - 2.0f32) < 1.0e-4f32)
+    assert(std.f32.abs(m_ve.y - 1.0f32) < 1.0e-4f32)
+    assert(std.f32.abs(m_ve.z - 5.0f32) < 1.0e-4f32)
+
+    // Bounding-sphere frustum culling
+    assert(cam.sphere_visible(FrustumSphere { cx: 0.0f32, cy: 0.0f32, cz: -10.0f32, r: 1.0f32 }))
+    assert(!cam.sphere_visible(FrustumSphere { cx: 0.0f32, cy: 0.0f32, cz: 3.0f32, r: 1.0f32 }))
+    assert(!cam.sphere_visible(FrustumSphere { cx: 0.0f32, cy: 0.0f32, cz: -200.0f32, r: 1.0f32 }))
+    assert(!cam.sphere_visible(FrustumSphere { cx: 40.0f32, cy: 0.0f32, cz: -10.0f32, r: 1.0f32 }))
+    assert(!cam.sphere_visible(FrustumSphere { cx: 0.0f32, cy: 30.0f32, cz: -10.0f32, r: 1.0f32 }))
+
+    // Walkable ground height & cylinder-vs-AABB wall slide
+    let gh = tri_ground_height(
+        0.2f32, -0.2f32,
+        Vec3.new(-2.0f32, 1.5f32, 2.0f32),
+        Vec3.new(2.0f32, 1.5f32, 2.0f32),
+        Vec3.new(0.0f32, 1.5f32, -2.0f32)
+    )
+    assert(gh.is_some())
+    let h_val = gh ?? -999.0f32
+    assert(std.f32.abs(h_val - 1.5f32) < 1.0e-4f32)
+
+    // Steep vertical triangle rejected
+    let steep = tri_ground_height(
+        0.0f32, 0.0f32,
+        Vec3.new(-1.0f32, 0.0f32, 0.0f32),
+        Vec3.new(1.0f32, 0.0f32, 0.0f32),
+        Vec3.new(0.0f32, 3.0f32, 0.0f32)
+    )
+    assert(steep.is_none())
+
+    let walls: [Aabb; 1] = [Aabb { min: Vec3.new(-2.0f32, 0.0f32, -2.0f32), max: Vec3.new(2.0f32, 3.0f32, -1.0f32) }]
+    let (res, hit) = resolve_wall_slide(Vec3.new(0.0f32, 0.0f32, -0.8f32), 0.42f32, 1.25f32, walls)
+    assert(hit)
+    assert(res.z >= -0.59f32)
+}
+
+test "raster_near_plane_clip_0_1_2_tris" {
+    let dummy = ClipVert { x: 0.0f32, y: 0.0f32, z: 0.0f32, u: 0.0f32, v: 0.0f32 }
+    let out: [ClipVert; 4] = [dummy, dummy, dummy, dummy]
+
+    // 1. All 3 behind NEAR_Z (0.25) -> 0 verts
+    let n0 = clip_tri_near_plane(
+        ClipVert { x: -1.0f32, y: 0.0f32, z: -1.0f32, u: 0.0f32, v: 0.0f32 },
+        ClipVert { x: 1.0f32, y: 0.0f32, z: 0.1f32, u: 1.0f32, v: 0.0f32 },
+        ClipVert { x: 0.0f32, y: 1.0f32, z: 0.2f32, u: 0.5f32, v: 1.0f32 },
+        mut out
+    )
+    assert(n0 == 0u64)
+
+    // 2. 1 in front, 2 behind -> 3 verts (1 tri), all z >= NEAR_Z
+    let n1 = clip_tri_near_plane(
+        ClipVert { x: 0.0f32, y: 0.0f32, z: 1.25f32, u: 1.0f32, v: 1.0f32 },
+        ClipVert { x: -1.0f32, y: 0.0f32, z: -0.75f32, u: 0.0f32, v: 0.0f32 },
+        ClipVert { x: 1.0f32, y: 1.0f32, z: -0.75f32, u: 0.0f32, v: 1.0f32 },
+        mut out
+    )
+    assert(n1 == 3u64)
+    let i: u64 = 0u64
+    while i < 3u64 {
+        assert(out[i].z >= NEAR_Z - 1.0e-5f32)
+        i += 1u64
+    }
+    // Midpoint intersection between z=1.25 (u=1) and z=-0.75 (u=0) at z=0.25 -> t=0.5 -> u=0.5
+    assert(std.f32.abs(out[2].u - 0.5f32) < 1.0e-4f32)
+
+    // 3. 2 in front, 1 behind -> 4 verts (2 tris), all z >= NEAR_Z
+    let n2 = clip_tri_near_plane(
+        ClipVert { x: -1.0f32, y: 0.0f32, z: 1.25f32, u: 0.0f32, v: 0.0f32 },
+        ClipVert { x: 1.0f32, y: 0.0f32, z: 1.25f32, u: 1.0f32, v: 0.0f32 },
+        ClipVert { x: 0.0f32, y: 1.0f32, z: -0.75f32, u: 0.5f32, v: 1.0f32 },
+        mut out
+    )
+    assert(n2 == 4u64)
+    i = 0u64
+    while i < 4u64 {
+        assert(out[i].z >= NEAR_Z - 1.0e-5f32)
+        i += 1u64
+    }
+
+    // 4. All 3 in front -> 3 verts unchanged
+    let n3 = clip_tri_near_plane(
+        ClipVert { x: -1.0f32, y: -1.0f32, z: 2.0f32, u: 0.0f32, v: 0.0f32 },
+        ClipVert { x: 1.0f32, y: -1.0f32, z: 2.0f32, u: 1.0f32, v: 0.0f32 },
+        ClipVert { x: 0.0f32, y: 1.0f32, z: 2.0f32, u: 0.5f32, v: 1.0f32 },
+        mut out
+    )
+    assert(n3 == 3u64)
+    assert(std.f32.abs(out[0].z - 2.0f32) < 1.0e-5f32)
+}
+
+test "raster_zbuffer_inv_z_order_invariance" {
+    let cam = CameraBasis.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let light = compute_sky_lighting(TIME_NOON, .KokiriForest)
+    let near_col = pack_rgba(0x11u32, 0x22u32, 0x33u32, 0xFFu32)
+    let far_col = pack_rgba(0xAAu32, 0xBBu32, 0xCCu32, 0xFFu32)
+
+    // Outward CCW vs flipped CW backface cull test
+    let r_cull = Rasterizer.new()
+    r_cull.begin_frame()
+    std.slice.fill(mut r_cull.fb_u32.view_of_mut(), COL_BLACK)
+    // Flipped CW (backfacing) -> must draw 0 pixels
+    r_cull.draw_world_tri(
+        cam, light,
+        Vec3.new(-1.5f32, -1.5f32, -4.0f32),
+        Vec3.new(1.5f32, 1.5f32, -4.0f32),
+        Vec3.new(1.5f32, -1.5f32, -4.0f32),
+        0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32, 0.0f32,
+        near_col, .Solid, 2u16, 0u8, 0u32
+    )
+    let cw_drawn: u64 = 0u64
+    let p: u64 = 0u64
+    while p < FB_PIXELS {
+        if r_cull.fb_u32[p] != COL_BLACK {
+            cw_drawn += 1u64
+        }
+        p += 1u64
+    }
+    assert(cw_drawn == 0u64)
+
+    // Near-then-Far vs Far-then-Near bit-exact invariance
+    let r1 = Rasterizer.new()
+    r1.begin_frame()
+    std.slice.fill(mut r1.fb_u32.view_of_mut(), COL_BLACK)
+    r1.draw_world_tri(
+        cam, light,
+        Vec3.new(-1.0f32, -1.0f32, -3.0f32),
+        Vec3.new(1.0f32, -1.0f32, -3.0f32),
+        Vec3.new(0.0f32, 1.0f32, -3.0f32),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+        near_col, .Solid, 2u16, 0u8, 0u32
+    )
+    r1.draw_world_tri(
+        cam, light,
+        Vec3.new(-2.5f32, -2.5f32, -8.0f32),
+        Vec3.new(2.5f32, -2.5f32, -8.0f32),
+        Vec3.new(0.0f32, 2.5f32, -8.0f32),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+        far_col, .Solid, 2u16, 0u8, 0u32
+    )
+
+    let r2 = Rasterizer.new()
+    r2.begin_frame()
+    std.slice.fill(mut r2.fb_u32.view_of_mut(), COL_BLACK)
+    r2.draw_world_tri(
+        cam, light,
+        Vec3.new(-2.5f32, -2.5f32, -8.0f32),
+        Vec3.new(2.5f32, -2.5f32, -8.0f32),
+        Vec3.new(0.0f32, 2.5f32, -8.0f32),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+        far_col, .Solid, 2u16, 0u8, 0u32
+    )
+    r2.draw_world_tri(
+        cam, light,
+        Vec3.new(-1.0f32, -1.0f32, -3.0f32),
+        Vec3.new(1.0f32, -1.0f32, -3.0f32),
+        Vec3.new(0.0f32, 1.0f32, -3.0f32),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+        near_col, .Solid, 2u16, 0u8, 0u32
+    )
+
+    let center_idx = 120u64 * FB_WIDTH_U64 + 160u64
+    assert(r1.fb_u32[center_idx] == near_col)
+    p = 0u64
+    while p < FB_PIXELS {
+        assert(r1.fb_u32[p] == r2.fb_u32[p])
+        assert(r1.zbuf[p] == r2.zbuf[p])
+        p += 1u64
+    }
+
+    // Verify AlphaTri blends without mutating zbuf
+    let z_before = r1.zbuf[center_idx]
+    r1.draw_world_tri(
+        cam, light,
+        Vec3.new(-0.8f32, -0.8f32, -2.0f32),
+        Vec3.new(0.8f32, -0.8f32, -2.0f32),
+        Vec3.new(0.0f32, 0.8f32, -2.0f32),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+        COL_WHITE, .Solid, 2u16, 1u8, 0u32
+    )
+    r1.flush_alpha_tris()
+    assert(r1.zbuf[center_idx] == z_before)
+    assert(r1.fb_u32[center_idx] != near_col)
+
+    // Verify SIMD RGBA blit byte order matches little-endian RGBA8888
+    let rgba = Vec.filled(FB_BYTES_U64, move 0u8)
+    let written = r2.blit_rgba(mut rgba.view_of_mut())
+    assert(written == FB_BYTES)
+    let co = center_idx * 4u64
+    assert(rgba[co + 0u64] == 0x11u8)
+    assert(rgba[co + 1u64] == 0x22u8)
+    assert(rgba[co + 2u64] == 0x33u8)
+    assert(rgba[co + 3u64] == 0xFFu8)
+}
+
+test "raster_procedural_patterns_and_fog" {
+    let cam = CameraBasis.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let light = compute_sky_lighting(TIME_NOON, .KokiriForest)
+    let r = Rasterizer.new()
+    let pats: [SurfacePattern; 11] = [
+        .Solid, .Grass, .Brick, .StoneTile, .WaterAnim, .LavaAnim,
+        .Sand, .WoodPlank, .CheckerTemple, .IceCrystal, .ShadowMiasma,
+    ]
+    let base_col = pack_rgba(120u32, 140u32, 110u32, 255u32)
+
+    let pi: u64 = 0u64
+    while pi < 11u64 {
+        r.begin_frame()
+        std.slice.fill(mut r.fb_u32.view_of_mut(), COL_BLACK)
+        r.draw_world_tri(
+            cam, light,
+            Vec3.new(-2.0f32, -2.0f32, -4.0f32),
+            Vec3.new(2.0f32, -2.0f32, -4.0f32),
+            Vec3.new(2.0f32, 2.0f32, -4.0f32),
+            0.0f32, 0.0f32, 4.0f32, 0.0f32, 4.0f32, 4.0f32,
+            base_col, pats[pi], 2u16, 0u8, 12u32
+        )
+        r.draw_world_tri(
+            cam, light,
+            Vec3.new(-2.0f32, -2.0f32, -4.0f32),
+            Vec3.new(2.0f32, 2.0f32, -4.0f32),
+            Vec3.new(-2.0f32, 2.0f32, -4.0f32),
+            0.0f32, 0.0f32, 4.0f32, 4.0f32, 0.0f32, 4.0f32,
+            base_col, pats[pi], 2u16, 0u8, 12u32
+        )
+        let first: u32 = 0u32
+        let found_first = false
+        let distinct: u32 = 0u32
+        let y: u64 = 90u64
+        while y < 150u64 {
+            let x: u64 = 130u64
+            while x < 190u64 {
+                let c = r.fb_u32[y * FB_WIDTH_U64 + x]
+                if c != COL_BLACK {
+                    if !found_first {
+                        first = c
+                        found_first = true
+                        distinct = 1u32
+                    } else if c != first {
+                        distinct = 2u32
+                    }
+                }
+                x += 1u64
+            }
+            y += 1u64
+        }
+        assert(found_first)
+        if !(pats[pi] is .Solid) {
+            assert(distinct >= 2u32)
+        }
+        pi += 1u64
+    }
+
+    // Distance fog test: far triangle blends strictly closer to light.fog_rgb than near triangle
+    let near_c = rast_shade_tri(pack_rgba(240u32, 20u32, 20u32, 255u32), Vec3.zero(), Vec3.new(1.0f32, 0.0f32, 0.0f32), Vec3.new(0.0f32, 1.0f32, 0.0f32), 2u16, 5.0f32, light)
+    let far_c = rast_shade_tri(pack_rgba(240u32, 20u32, 20u32, 255u32), Vec3.zero(), Vec3.new(1.0f32, 0.0f32, 0.0f32), Vec3.new(0.0f32, 1.0f32, 0.0f32), 2u16, 120.0f32, light)
+    assert(near_c == pack_rgba(240u32, 20u32, 20u32, 255u32))
+    assert(far_c == light.fog_rgb)
+}
+
+test "sky_hud_day_night_interpolation_and_hud_pixels" {
+    let l_mid = compute_sky_lighting(TIME_MIDNIGHT, .HyruleField)
+    let l_dawn = compute_sky_lighting(TIME_DAWN, .HyruleField)
+    let l_noon = compute_sky_lighting(TIME_NOON, .HyruleField)
+    let l_dusk = compute_sky_lighting(TIME_DUSK, .HyruleField)
+    assert(l_mid.zenith_rgb != l_dawn.zenith_rgb)
+    assert(l_dawn.zenith_rgb != l_noon.zenith_rgb)
+    assert(l_noon.zenith_rgb != l_dusk.zenith_rgb)
+    assert(l_dusk.horizon_rgb != l_mid.horizon_rgb)
+
+    let g = GameState.new(7u32)
+    test_enter_playing_slot0(mut g)
+    // Engage Z-Target so letterbox bars ease in, then render Playing HUD
+    let _ = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    let f: u32 = 0u32
+    while f < 16u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+    // Top-left heart pixel (x=13, y=10 -> COL_HEART_RED = 0xE8, 0x28, 0x38)
+    let heart_off = (10u64 * FB_WIDTH_U64 + 13u64) * 4u64
+    assert(fb[heart_off + 0u64] == 0xE8u8)
+    assert(fb[heart_off + 3u64] == 0xFFu8)
+    // Top-right Blue A-button center (264, 22) and letterbox row 0 black
+    let lb_off = (0u64 * FB_WIDTH_U64 + 160u64) * 4u64
+    assert(fb[lb_off + 0u64] == 0u8 && fb[lb_off + 1u64] == 0u8 && fb[lb_off + 2u64] == 0u8)
+
+    // Enter Ocarina mode and verify staff lines drawn at y=178
+    let _ = g.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    assert(g.mode is .OcarinaPlaying)
+    assert(g.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+    let staff_off = (178u64 * FB_WIDTH_U64 + 100u64) * 4u64
+    assert(fb[staff_off + 0u64] == 180u8 && fb[staff_off + 1u64] == 196u8 && fb[staff_off + 2u64] == 224u8)
+}
+
+test "input_buttons_edge_and_mask" {
+    let inp = InputState.new()
+    // Upper reserved bits (0xC000 and >16-bit) must be masked to 0
+    inp.update(0xFFFF_C000u32 | BTN_A.to_u32() | BTN_Z.to_u32(), 0i32, 0i32)
+    assert(inp.held == (BTN_A | BTN_Z))
+    assert(inp.pressed == (BTN_A | BTN_Z))
+    assert(inp.released == 0u16)
+
+    // Release A while holding Z
+    inp.update(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(inp.held == BTN_Z)
+    assert(inp.pressed == 0u16)
+    assert(inp.released == BTN_A)
+
+    // Release Z
+    inp.update(0u32, 0i32, 0i32)
+    assert(inp.held == 0u16)
+    assert(inp.pressed == 0u16)
+    assert(inp.released == BTN_Z)
+}
+
+test "input_stick_radial_clamp_deadzone_walk_run" {
+    let inp = InputState.new()
+
+    // Extreme values clamped to [-127..+127] and radially clamped
+    inp.update(0u32, -9999i32, 9999i32)
+    let sq = inp.stick_x_i8.to_i32() * inp.stick_x_i8.to_i32() + inp.stick_y_i8.to_i32() * inp.stick_y_i8.to_i32()
+    assert(sq <= 16129i32)
+    assert(std.f32.hypot(inp.move_x, inp.move_y) <= 1.0001f32)
+
+    // Diagonal (127, 127) radial clamp preserves integer hypot <= 127
+    inp.update(0u32, 127i32, 127i32)
+    let sq_diag = inp.stick_x_i8.to_i32() * inp.stick_x_i8.to_i32() + inp.stick_y_i8.to_i32() * inp.stick_y_i8.to_i32()
+    assert(sq_diag <= 16129i32)
+    assert(inp.speed_tier() is .Run)
+
+    // Inside 12% deadzone (15 / 127 = 0.118 < 0.12) -> Idle
+    inp.update(0u32, 15i32, 0i32)
+    assert(inp.move_mag == 0.0f32)
+    assert(inp.speed_tier() is .Idle)
+
+    // Walk range (50 / 127 = 0.3937 -> (0.3937 - 0.12) / 0.88 = 0.311 < 0.55)
+    inp.update(0u32, 50i32, 0i32)
+    assert(inp.is_walking())
+    assert(inp.speed_tier() is .Walk)
+    assert(inp.move_x > 0.30f32 && inp.move_x < 0.33f32)
+
+    // Y-up polarity check: +127 -> move_y == +1.0, -128 clamped to -127 -> move_y == -1.0
+    inp.update(0u32, 0i32, 127i32)
+    assert(std.f32.abs(inp.move_y - 1.0f32) < 1.0e-4f32)
+    assert(inp.speed_tier() is .Run)
+
+    inp.update(0u32, 0i32, -128i32)
+    assert(inp.stick_y_i8 == -127i8)
+    assert(std.f32.abs(inp.move_y + 1.0f32) < 1.0e-4f32)
+}
+
+test "sram_crc32_ieee_vector_and_4096_layout" {
+    assert(std.hash.crc32(b"123456789") == 0xCBF4_3926u32)
+
+    let save = SaveData.new()
+    let short_buf = Vec.filled(1024u64, move 0u8)
+    assert(save.serialize_into(mut short_buf.view_of_mut()) == 0u32)
+
+    let raw = Vec.filled(SAVE_RAM_BYTES_U64, move 0xAAu8)
+    assert(save.serialize_into(mut raw.view_of_mut()) == SAVE_RAM_BYTES)
+    assert(raw[0u64] == SRAM_MAGIC_0 && raw[1u64] == SRAM_MAGIC_1 && raw[2u64] == SRAM_MAGIC_2 && raw[3u64] == SRAM_MAGIC_3)
+    assert(std.bytes.load_u16_le(raw.view_of(), 4u64) == SRAM_VERSION)
+    let k: u64 = 4084u64
+    while k < 4092u64 {
+        assert(raw[k] == 0u8)
+        k += 1u64
+    }
+    let crc = std.bytes.load_u32_le(raw.view_of(), SRAM_CRC_OFFSET)
+    assert(crc == std.hash.crc32(raw.view_of()[0u64..SRAM_CRC_OFFSET]))
+}
+
+test "sram_full_3slot_roundtrip_bit_exact" {
+    let g1 = GameState.new(11u32)
+    g1.save.options = GlobalOptions {
+        sound_mode: SOUND_SURROUND,
+        z_target_mode: ZTARGET_HOLD,
+        brightness: 3u8,
+        invert_aim_y: true,
+        invert_cam_x: true,
+    }
+    g1.save.last_active_slot = 1u32
+    g1.save.save_revision = 42u32
+
+    // Populate all 3 slots richly
+    g1.save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+    g1.save.slots[0u64].rupees = 199u16
+    g1.save.slots[0u64].hp_sixteenths = 53u16
+    g1.save.slots[0u64].max_hp_sixteenths = 64u16
+    g1.save.slots[0u64].magic = 36u8
+    g1.save.slots[0u64].max_magic = MAGIC_SINGLE
+    g1.save.slots[0u64].spiritual_stones = STONE_EMERALD | STONE_RUBY
+    g1.save.slots[0u64].dungeons[0u64].small_keys = 3u8
+    g1.save.slots[0u64].dungeons[0u64].dungeon_items = DUNGEON_ITEM_BOSS_KEY | DUNGEON_ITEM_MAP
+    g1.save.slots[0u64].dungeons[0u64].chests_opened = 0x1234_5678_9ABC_DEF0u64
+
+    g1.save.slots[1u64].init_new_quest([90u8, 69u8, 76u8, 68u8, 65u8, 32u8, 32u8, 32u8])
+    g1.save.slots[1u64].era = ERA_ADULT
+    g1.save.slots[1u64].spawn_zone_id = ZONE_TEMPLE_OF_TIME
+    g1.save.slots[1u64].hp_sixteenths = 285u16
+    g1.save.slots[1u64].max_hp_sixteenths = 320u16
+    g1.save.slots[1u64].magic = 96u8
+    g1.save.slots[1u64].max_magic = MAGIC_DOUBLE
+    g1.save.slots[1u64].medallions = MED_FOREST | MED_FIRE | MED_LIGHT
+    g1.save.slots[1u64].songs_mask = 0x1FFFu16
+    g1.save.slots[1u64].scarecrow_len = 8u8
+    g1.save.slots[1u64].scarecrow_notes = [0u8, 1u8, 2u8, 3u8, 4u8, 3u8, 2u8, 1u8]
+    g1.save.slots[1u64].farores_wind = FaroresWind {
+        pos_x: -65536i32, pos_y: 131072i32, pos_z: -262144i32,
+        room_id: 7u16, yaw: 16384u16, active: 1u8, dungeon_id: 5u8, pad0: 0u8, pad1: 0u8,
+    }
+    g1.save.slots[1u64].skulltula_bits[12u64] = 0xA5u8
+    g1.save.slots[1u64].heart_piece_bits[4u64] = 0x3Cu8
+    g1.save.slots[1u64].dungeons[14u64].rooms_visited = 0xFEDC_BA98_7654_3210u64
+
+    g1.save.slots[2u64].init_new_quest([72u8, 69u8, 82u8, 79u8, 45u8, 54u8, 52u8, 33u8])
+    g1.save.slots[2u64].death_count = 7u16
+    g1.save.slots[2u64].quest_completed = 1u8
+
+    let buf1 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g1.export_save(mut buf1.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let g2 = GameState.new(99u32)
+    assert(g2.load_save(buf1.view_of()) == 1u32)
+    assert(!g2.is_save_dirty())
+
+    let buf2 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g2.export_save(mut buf2.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let i: u64 = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(buf1[i] == buf2[i])
+        i += 1u64
+    }
+}
+
+priv fn test_recompute_sram_crc(mut buf: Vec<u8>) {
+    let crc = std.hash.crc32(buf.view_of()[0u64..SRAM_CRC_OFFSET])
+    let mv = buf.view_of_mut()
+    std.bytes.store_u32_le_slice(mut mv, SRAM_CRC_OFFSET, crc)
+}
+
+test "sram_atomic_rejection_bad_len_magic_ver_crc_bounds" {
+    let g = GameState.new(5u32)
+    g.save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+    g.save.slots[0u64].rupees = 123u16
+    g.save.save_revision = 9u32
+
+    let baseline = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut baseline.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // (a) Truncated 4095B
+    assert(g.load_save(baseline.view_of()[0u64..4095u64]) == 0u32)
+
+    // (b) Oversized 4097B
+    let over = Vec.filled(4097u64, move 0u8)
+    let _ = std.slice.copy_bytes(mut over.view_of_mut(), baseline.view_of())
+    assert(g.load_save(over.view_of()) == 0u32)
+
+    // (c) Bad magic "ZBLD" with recomputed CRC
+    let bad_magic = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_magic.view_of_mut(), baseline.view_of())
+    bad_magic[0u64] = 0x5Au8
+    test_recompute_sram_crc(mut bad_magic)
+    assert(g.load_save(bad_magic.view_of()) == 0u32)
+
+    // (d) Bad version 2 with recomputed CRC
+    let bad_ver = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_ver.view_of_mut(), baseline.view_of())
+    let bv_v = bad_ver.view_of_mut()
+    std.bytes.store_u16_le_slice(mut bv_v, 4u64, 2u16)
+    test_recompute_sram_crc(mut bad_ver)
+    assert(g.load_save(bad_ver.view_of()) == 0u32)
+
+    // (e) 1-bit flip in payload (bad CRC32)
+    let bad_crc = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_crc.view_of_mut(), baseline.view_of())
+    bad_crc[120u64] = bad_crc[120u64] ^ 0x01u8
+    assert(g.load_save(bad_crc.view_of()) == 0u32)
+
+    // (f) Valid CRC32 but invalid field bounds (spawn_zone_id=99, max_magic=50)
+    let bad_bound = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_bound.view_of_mut(), baseline.view_of())
+    let bb_v = bad_bound.view_of_mut()
+    std.bytes.store_u16_le_slice(mut bb_v, 16u64 + 12u64, 99u16)
+    test_recompute_sram_crc(mut bad_bound)
+    assert(g.load_save(bad_bound.view_of()) == 0u32)
+
+    let bad_magic_max = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_magic_max.view_of_mut(), baseline.view_of())
+    bad_magic_max[16u64 + 54u64] = 50u8
+    test_recompute_sram_crc(mut bad_magic_max)
+    assert(g.load_save(bad_magic_max.view_of()) == 0u32)
+
+    // Assert zero state mutation across all 4096 bytes
+    let after = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut after.view_of_mut()) == SAVE_RAM_BYTES)
+    let i: u64 = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(after[i] == baseline[i])
+        i += 1u64
+    }
+}
+
+test "telemetry_20_words_exact_contract" {
+    // 1. Exact hp_sixteenths_to_quarters edge cases
+    assert(hp_sixteenths_to_quarters(0u16) == 0u32)
+    assert(hp_sixteenths_to_quarters(1u16) == 1u32)
+    assert(hp_sixteenths_to_quarters(3u16) == 1u32)
+    assert(hp_sixteenths_to_quarters(5u16) == 1u32)
+    assert(hp_sixteenths_to_quarters(6u16) == 2u32)
+    assert(hp_sixteenths_to_quarters(10u16) == 2u32)
+    assert(hp_sixteenths_to_quarters(11u16) == 3u32)
+    assert(hp_sixteenths_to_quarters(15u16) == 3u32)
+    assert(hp_sixteenths_to_quarters(16u16) == 4u32)
+    assert(hp_sixteenths_to_quarters(48u16) == 12u32)
+    assert(hp_sixteenths_to_quarters(320u16) == 80u32)
+
+    // 2. Individual 1-bit checks for all 9 bits of stones_medallions_mask
+    assert(pack_telemetry_stones_medallions(STONE_EMERALD, 0u8) == (1u32 << 0u32))
+    assert(pack_telemetry_stones_medallions(STONE_RUBY, 0u8) == (1u32 << 1u32))
+    assert(pack_telemetry_stones_medallions(STONE_SAPPHIRE, 0u8) == (1u32 << 2u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_LIGHT) == (1u32 << 3u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_FOREST) == (1u32 << 4u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_FIRE) == (1u32 << 5u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_WATER) == (1u32 << 6u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_SHADOW) == (1u32 << 7u32))
+    assert(pack_telemetry_stones_medallions(0u8, MED_SPIRIT) == (1u32 << 8u32))
+
+    // 3. Full 20-word read_telemetry including Q24.8 negative coords & dungeon Map/Compass swap
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+    g.zone_id = ZONE_FOREST_TEMPLE
+    g.player.pos = Vec3.new(-12.5f32, 3.25f32, -8.0f32)
+    g.save.slots[0u64].hp_sixteenths = 17u16
+    g.save.slots[0u64].max_hp_sixteenths = 80u16
+    g.save.slots[0u64].magic = 48u8
+    g.save.slots[0u64].max_magic = MAGIC_SINGLE
+    g.save.slots[0u64].rupees = 250u16
+    g.save.slots[0u64].slot_flags = SLOT_FLAG_DOUBLE_DEFENSE
+    g.save.slots[0u64].spiritual_stones = STONE_EMERALD | STONE_SAPPHIRE
+    g.save.slots[0u64].medallions = MED_LIGHT | MED_SPIRIT
+    g.save.slots[0u64].songs_mask = 0x1005u16
+    // Forest Temple = zone 26 -> dungeons[5]; set BossKey(b0) + Map(b2) WITHOUT Compass(b1)
+    g.save.slots[0u64].dungeons[5u64].small_keys = 4u8
+    g.save.slots[0u64].dungeons[5u64].dungeon_items = DUNGEON_ITEM_BOSS_KEY | DUNGEON_ITEM_MAP
+    g.cam.z_navi = .Blue
+    g.player.shield_up = true
+    g.player.context_action = .Speak
+
+    let short_tel: [u32; 4] = [0u32; 4]
+    assert(g.read_telemetry(mut short_tel) == 0u32)
+
+    let tel: [u32; 20] = [0u32; 20]
+    assert(g.read_telemetry(mut tel) == 20u32)
+    assert(tel[0u64] == 2u32)
+    assert(tel[1u64] == ZONE_FOREST_TEMPLE.to_u32())
+    assert(tel[4u64] == 0xFFFF_F380u32)
+    assert(tel[8u64] == 5u32)
+    assert(tel[9u64] == 20u32)
+    assert(tel[10u64] == 48u32)
+    assert(tel[11u64] == 250u32)
+    // keys: small=4, b8=BossKey(1), b9=Map(1), b10=Compass(0)
+    assert(tel[12u64] == (4u32 | (1u32 << 8u32) | (1u32 << 9u32)))
+    // stones_meds: Emerald(b0) | Sapphire(b2) | Light(b3) | Spirit(b8)
+    assert(tel[13u64] == (1u32 | 4u32 | 8u32 | 256u32))
+    assert(tel[14u64] == 0x1005u32)
+    assert(tel[15u64] == 2u32)
+    assert(tel[16u64] == 0u32)
+    assert((tel[19u64] & TFLAG_SHIELD_UP) != 0u32)
+    assert((tel[19u64] & TFLAG_DOUBLE_DEFENSE) != 0u32)
+    assert(((tel[19u64] >> TFLAG_MAGIC_TIER_SHIFT) & 3u32) == 1u32)
+    assert(((tel[19u64] >> TFLAG_CONTEXT_A_SHIFT) & 0x0Fu32) == 4u32)
+
+    // Verify Compass maps to b10 (and NOT b9)
+    g.save.slots[0u64].dungeons[5u64].dungeon_items = DUNGEON_ITEM_COMPASS
+    assert(pack_telemetry_keys(g.save.slots[0u64], ZONE_FOREST_TEMPLE) == (4u32 | (1u32 << 10u32)))
+}
+
+test "flow_title_to_file_select_and_name_entry" {
+    let g = GameState.new(1u32)
+    assert(g.mode is .Title)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .FileSelect)
+    assert(g.flow.fs_sub is .SlotList)
+
+    // Select empty slot 0 -> NameEntry (default "LINK")
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .NameEntry)
+    assert(g.flow.name_len == 4u8)
+
+    // Clear with L -> confirm empty with START -> falls back to "LINK    "
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(g.flow.name_len == 0u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .SlotList)
+    assert(g.save.slots[0u64].occupied == 1u8)
+    assert(g.save.slots[0u64].player_name[0u64] == 76u8)
+    assert(g.save.dirty)
+    assert(g.save.save_revision == 1u32)
+
+    // Press A on occupied slot 0 -> enters Playing in Kokiri Forest
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+    assert(g.save.slots[0u64].era == ERA_CHILD)
+    assert(g.save.slots[0u64].hp_sixteenths == START_HP_SIXTEENTHS)
+}
+
+test "flow_file_select_copy_and_reject_blank" {
+    let g = GameState.new(1u32)
+    g.save.slots[0u64].init_new_quest([72u8, 69u8, 82u8, 79u8, 32u8, 32u8, 32u8, 32u8])
+    g.save.slots[0u64].rupees = 77u16
+    g.save.slots[0u64].dungeons[2u64].small_keys = 5u8
+    g.save.dirty = false
+
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    // Navigate to COPY (fs_cursor = 3)
+    g.flow.fs_cursor = 3u8
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .CopyPickSrc)
+
+    // Attempt COPY from blank slot 2 -> REJECTED
+    g.flow.copy_src_slot = 2u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .CopyPickSrc)
+    assert(g.flow.fs_error_timer == 45u8)
+    assert(!g.save.dirty)
+
+    // Pick occupied slot 0 -> CopyPickDst defaults to blank slot 1
+    g.flow.copy_src_slot = 0u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .CopyPickDst)
+    assert(g.flow.copy_dst_slot == 1u8)
+
+    // Attempt copy into occupied slot 0 -> REJECTED
+    g.flow.copy_dst_slot = 0u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .CopyPickDst)
+    assert(g.flow.fs_error_timer == 45u8)
+
+    // Copy into blank slot 1 -> SUCCEEDS with deep copy
+    g.flow.copy_dst_slot = 1u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .SlotList)
+    assert(g.save.slots[1u64].occupied == 1u8)
+    assert(g.save.slots[1u64].rupees == 77u16)
+    assert(g.save.slots[1u64].dungeons[2u64].small_keys == 5u8)
+    assert(g.save.dirty)
+    assert(g.save.save_revision == 1u32)
+}
+
+test "flow_file_select_erase_two_step_confirm" {
+    let g = GameState.new(1u32)
+    g.save.slots[1u64].init_new_quest([90u8, 69u8, 76u8, 68u8, 65u8, 32u8, 32u8, 32u8])
+    g.save.last_active_slot = 1u32
+    g.save.dirty = false
+
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g.flow.fs_cursor = 4u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .ErasePickSlot)
+
+    // Pick occupied slot 1 -> EraseConfirm defaults to NO
+    g.flow.erase_target_slot = 1u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .EraseConfirm)
+    assert(!g.flow.erase_confirm_yes)
+
+    // Confirming NO preserves slot 1
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.save.slots[1u64].occupied == 1u8)
+    assert(!g.save.dirty)
+
+    // Enter EraseConfirm again, toggle to YES, press A -> erases slot 1
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g.flow.erase_confirm_yes)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .SlotList)
+    assert(g.save.slots[1u64].occupied == 0u8)
+    assert(g.save.last_active_slot == NO_ACTIVE_SLOT)
+    assert(g.save.dirty)
+    assert(g.save.save_revision == 1u32)
+}
+
+test "flow_file_select_options_all_modes" {
+    let g = GameState.new(1u32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g.flow.fs_cursor = 5u8
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.flow.fs_sub is .OptionsMenu)
+
+    // Cycle Sound 0 -> 1 -> 2 -> 3
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g.save.options.sound_mode == SOUND_MONO)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g.save.options.sound_mode == SOUND_HEADSET)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g.save.options.sound_mode == SOUND_SURROUND)
+
+    // Row 1: Z-Target Switch -> Hold
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.save.options.z_target_mode == ZTARGET_HOLD)
+
+    // Row 2: Brightness 2 -> 3
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g.save.options.brightness == 3u8)
+
+    // Row 3 & 4: InvertAimY & InvertCamX
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.save.options.invert_aim_y)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.save.options.invert_cam_x)
+
+    assert(g.save.dirty)
+    assert(g.save.save_revision >= 7u32)
+
+    // Round-trip via 4096B SRAM
+    let raw = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut raw.view_of_mut()) == SAVE_RAM_BYTES)
+    let g2 = GameState.new(2u32)
+    assert(g2.load_save(raw.view_of()) == 1u32)
+    assert(g2.save.options == g.save.options)
+}
+
+test "flow_pause_4_pages_and_save_prompt" {
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+    g.zone_id = ZONE_HYRULE_FIELD
+    g.clear_save_dirty()
+    let rev0 = g.save.save_revision
+
+    // START -> PauseSubscreen
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen)
+    assert(g.flow.pause_page == 0u8)
+
+    // R cycles 0->1->2->3->0; L cycles 0->3
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 1u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 2u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 3u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 0u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_page == 3u8)
+
+    // B opens Save Prompt, B cancels
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(g.flow.pause_save_prompt)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(!g.flow.pause_save_prompt)
+
+    // B then A -> Save & Continue returns to Playing with canonical Child spawn (Kokiri Forest)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.save.dirty)
+    assert(g.save.save_revision == rev0 + 1u32)
+    assert(g.save.slots[0u64].spawn_zone_id == ZONE_KOKIRI_FOREST)
+
+    // Start -> B -> Down -> A -> Save & Quit returns to Title
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+}
+
+test "flow_game_over_spawns_child_adult_dungeon_and_fairy" {
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+
+    // (a) Bottled Fairy auto-revive WITHOUT Game Over or death_count++
+    g.save.slots[0u64].max_hp_sixteenths = 80u16
+    g.save.slots[0u64].hp_sixteenths = 0u16
+    g.save.slots[0u64].inventory_slots[19u64] = ITEM_BOTTLE_FAIRY
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.save.slots[0u64].hp_sixteenths == 80u16)
+    assert(g.save.slots[0u64].inventory_slots[19u64] == ITEM_BOTTLE_EMPTY)
+    assert(g.save.slots[0u64].death_count == 0u16)
+
+    // (b) Child Overworld (Hyrule Field) death -> GameOver -> Continue -> Link's House (zone 0, 3 Hearts)
+    g.zone_id = ZONE_HYRULE_FIELD
+    g.save.slots[0u64].era = ERA_CHILD
+    g.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .GameOver)
+    assert(g.save.slots[0u64].death_count == 1u16)
+    let f: u32 = 0u32
+    while f < 31u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+    assert(g.save.slots[0u64].hp_sixteenths == START_HP_SIXTEENTHS)
+
+    // (c) Adult Overworld (Kakariko Village) death -> Continue -> Temple of Time (zone 6, 3 Hearts)
+    g.save.slots[0u64].era = ERA_ADULT
+    g.zone_id = ZONE_KAKARIKO_VILLAGE
+    g.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .GameOver)
+    assert(g.save.slots[0u64].death_count == 2u16)
+    f = 0u32
+    while f < 31u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.zone_id == ZONE_TEMPLE_OF_TIME)
+    assert(g.save.slots[0u64].hp_sixteenths == START_HP_SIXTEENTHS)
+
+    // (d) Dungeon (Forest Temple) death -> Continue -> Forest Temple Entry (zone 26, 3 Hearts)
+    g.zone_id = ZONE_FOREST_TEMPLE
+    g.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .GameOver)
+    f = 0u32
+    while f < 31u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.zone_id == ZONE_FOREST_TEMPLE)
+    assert(g.save.slots[0u64].hp_sixteenths == START_HP_SIXTEENTHS)
+
+    // (e) Save & Quit from GameOver -> Title with death_count persisted
+    g.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    f = 0u32
+    while f < 31u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+    assert(g.save.slots[0u64].death_count == 4u16)
+}
+
+test "flow_ocarina_mode_notes_and_exit" {
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+
+    // Engage Z-Target so letterbox bars ease in, then open Ocarina and confirm letterbox clears to 0
+    let _ = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    let zf: u32 = 0u32
+    while zf < 10u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        zf += 1u32
+    }
+    assert(g.cam.letterbox_px > 5.0f32)
+
+    let flags = g.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    assert(g.mode is .OcarinaPlaying)
+    assert((flags & STEP_OCARINA_ACTIVE) != 0u32)
+    assert(g.cam.letterbox_px == 0.0f32)
+    assert(g.cam.z_navi is .Off)
+    assert(!g.cam.z_locked)
+    let tel: [u32; 20] = [0u32; 20]
+    assert(g.read_telemetry(mut tel) == 20u32)
+    assert(tel[16u64] == 1u32)
+    assert(tel[15u64] == 0u32)
+
+    // Play Zelda's Lullaby: CL, CU, CR, CL, CU, CR
+    let seq: [u16; 6] = [BTN_C_LEFT, BTN_C_UP, BTN_C_RIGHT, BTN_C_LEFT, BTN_C_UP, BTN_C_RIGHT]
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        let _ = g.step_frame(seq[i].to_u32(), 0i32, 0i32)
+        i += 1u64
+    }
+    assert(g.flow.ocarina_note_len == 6u8)
+    assert(g.flow.song_flash_id == 1u8)
+    assert(g.flow.song_flash_timer == 90u8)
+    assert((g.save.slots[0u64].songs_mask & 1u16) != 0u16)
+
+    // B exits Ocarina cleanly to Playing (2 frames after song recognition -> timer 88)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let exit_flags = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert((exit_flags & STEP_OCARINA_ACTIVE) == 0u32)
+    assert(g.read_telemetry(mut tel) == 20u32)
+    assert(tel[16u64] == 0u32)
+    assert(((tel[19u64] >> TFLAG_SONG_FLASH_SHIFT) & 7u32) == 1u32)
+
+    // Song flash decays cleanly across modes in Playing: active at frame 89, cleared to 0 at exact frame 90
+    let df: u32 = 0u32
+    while df < 87u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        df += 1u32
+    }
+    assert(g.flow.song_flash_timer == 1u8)
+    assert(g.flow.song_flash_id == 1u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.flow.song_flash_timer == 0u8)
+    assert(g.flow.song_flash_id == 0u8)
+    assert(g.read_telemetry(mut tel) == 20u32)
+    assert(((tel[19u64] >> TFLAG_SONG_FLASH_SHIFT) & 7u32) == 0u32)
+}
+
+test "flow_time_skip_and_victory_credits" {
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+    g.save.slots[0u64].swords_owned = SWORD_KOKIRI_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_HYLIAN_BIT | SHIELD_MIRROR_BIT
+
+    // Child -> Adult Time Skip
+    assert(trigger_time_skip(mut g, true))
+    assert(g.save.slots[0u64].era == ERA_ADULT)
+    assert(g.zone_id == ZONE_TEMPLE_OF_TIME)
+    assert((g.save.slots[0u64].medallions & MED_LIGHT) != 0u8)
+    assert((g.save.slots[0u64].swords_owned & SWORD_MASTER_BIT) != 0u8)
+
+    // Advance past 30f dialogue min timer
+    let f: u32 = 0u32
+    while f < 31u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+
+    // Adult -> Child BEFORE Forest Medallion MUST be rejected
+    assert(!trigger_time_skip(mut g, false))
+    assert(g.save.slots[0u64].era == ERA_ADULT)
+
+    // Grant Forest Medallion + equip adult Mirror Shield -> Adult -> Child succeeds & strips Mirror Shield
+    g.save.slots[0u64].medallions |= MED_FOREST
+    g.save.slots[0u64].equipped_gear[1u64] = 3u8
+    g.save.slots[0u64].equipped_gear[2u64] = 2u8
+    assert(trigger_time_skip(mut g, false))
+    assert(g.save.slots[0u64].era == ERA_CHILD)
+    assert(g.save.slots[0u64].equipped_gear[0u64] == 1u8)
+    assert(g.save.slots[0u64].equipped_gear[1u64] == 2u8)
+    assert(g.save.slots[0u64].equipped_gear[2u64] == 1u8)
+
+    // Victory Credits unlocks after 180 frames
+    trigger_victory(mut g)
+    assert(g.mode is .VictoryCredits)
+    assert(g.save.slots[0u64].quest_completed == 1u8)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .VictoryCredits)
+    f = 0u32
+    while f < 180u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+}
+
+test "clock_230s_flowing_vs_static_zones" {
+    // Direct exact 230s rational clock proof: 9000f Day -> 0xC000, +4800f Night -> 0x4000
+    let dt: u16 = TIME_DAWN
+    let night: u8 = 0u8
+    let acc: u32 = 0u32
+    let f: u32 = 0u32
+    while f < DAY_FRAMES {
+        let (ndt, nn, nacc) = advance_day_night_clock(dt, night, acc)
+        dt = ndt
+        night = nn
+        acc = nacc
+        f += 1u32
+    }
+    assert(dt == TIME_DUSK)
+    assert(night == 1u8)
+    assert(acc == 0u32)
+
+    f = 0u32
+    while f < NIGHT_FRAMES {
+        let (ndt, nn, nacc) = advance_day_night_clock(dt, night, acc)
+        dt = ndt
+        night = nn
+        acc = nacc
+        f += 1u32
+    }
+    assert(dt == TIME_DAWN)
+    assert(night == 0u8)
+    assert(acc == 0u32)
+
+    // Static zones (Kokiri Forest, Deku Tree) and PauseSubscreen MUST pause clock
+    let g = GameState.new(1u32)
+    test_enter_playing_slot0(mut g)
+    g.save.slots[0u64].day_time = 0x5000u16
+    g.zone_id = ZONE_KOKIRI_FOREST
+    f = 0u32
+    while f < 120u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g.save.slots[0u64].day_time == 0x5000u16)
+
+    g.zone_id = ZONE_DEKU_TREE
+    f = 0u32
+    while f < 120u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g.save.slots[0u64].day_time == 0x5000u16)
+
+    // Flowing zone (Hyrule Field) advances clock during Playing, pauses during PauseSubscreen
+    g.zone_id = ZONE_HYRULE_FIELD
+    f = 0u32
+    while f < 60u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let after_flow = g.save.slots[0u64].day_time
+    assert(after_flow > 0x5000u16)
+
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen)
+    f = 0u32
+    while f < 60u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g.save.slots[0u64].day_time == after_flow)
+}
+
+test "audio_48khz_800_samples_finite_and_rms" {
+    let g1 = GameState.new(77u32)
+    let g2 = GameState.new(77u32)
+    let pcm1 = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+    let pcm2 = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+
+    // Title audio RMS & bit-exact determinism
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g1.drain_audio(mut pcm1.view_of_mut()) == AUDIO_SAMPLES_PER_FRAME)
+    assert(g2.drain_audio(mut pcm2.view_of_mut()) == AUDIO_SAMPLES_PER_FRAME)
+    let sum_sq: f32 = 0.0f32
+    let i: u64 = 0u64
+    while i < AUDIO_SAMPLES_PER_FRAME_U64 {
+        let s = pcm1[i]
+        assert(std.f32.is_finite(s) && s >= -1.0f32 && s <= 1.0f32)
+        assert(s == pcm2[i])
+        sum_sq += s * s
+        i += 1u64
+    }
+    let rms_title = std.f32.sqrt(sum_sq / AUDIO_SAMPLES_PER_FRAME.to_f32())
+    assert(rms_title > 0.002f32)
+
+    // Ocarina live bent flute playback
+    test_enter_playing_slot0(mut g1)
+    let _ = g1.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    let _ = g1.step_frame((BTN_C_UP | BTN_R).to_u32(), 60i32, 100i32)
+    let _ = g1.drain_audio(mut pcm1.view_of_mut())
+    let _ = g1.step_frame((BTN_C_UP | BTN_R).to_u32(), 60i32, 100i32)
+    let got = g1.drain_audio(mut pcm1.view_of_mut())
+    assert(got == AUDIO_SAMPLES_PER_FRAME)
+    sum_sq = 0.0f32
+    i = 0u64
+    while i < AUDIO_SAMPLES_PER_FRAME_U64 {
+        let s = pcm1[i]
+        assert(std.f32.is_finite(s) && s >= -1.0f32 && s <= 1.0f32)
+        sum_sq += s * s
+        i += 1u64
+    }
+    let rms_oca = std.f32.sqrt(sum_sq / AUDIO_SAMPLES_PER_FRAME.to_f32())
+    assert(rms_oca > 0.002f32)
+}
+
+test "starter_3d_scene_playable_determinism" {
+    let g1 = GameState.new(42u32)
+    let g2 = GameState.new(42u32)
+    test_enter_playing_slot0(mut g1)
+    test_enter_playing_slot0(mut g2)
+
+    let z_start = g1.player.pos.z
+    let f: u32 = 0u32
+    while f < 30u32 {
+        let _ = g1.step_frame(0u32, 0i32, 127i32)
+        let _ = g2.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    assert(g1.player.pos.z < z_start - 1.0f32)
+
+    // Verify all 3 canonical Navi colors (Blue=2, Yellow=3, Green=4) on the 3 courtyard props
+    let tel: [u32; 20] = [0u32; 20]
+    g1.player.pos = Vec3.new(-4.0f32, 0.0f32, -4.5f32)
+    let _ = g1.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(g1.read_telemetry(mut tel) == 20u32)
+    assert(tel[15u64] == 2u32)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+
+    g1.player.pos = Vec3.new(4.5f32, 0.0f32, -6.0f32)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(g1.read_telemetry(mut tel) == 20u32)
+    assert(tel[15u64] == 3u32)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+
+    g1.player.pos = Vec3.new(0.0f32, 0.0f32, -9.0f32)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(g1.read_telemetry(mut tel) == 20u32)
+    assert(tel[15u64] == 4u32)
+
+    // Bit-exact render & determinism check between g1_det and g2
+    let g1_det = GameState.new(42u32)
+    test_enter_playing_slot0(mut g1_det)
+    f = 0u32
+    while f < 30u32 {
+        let _ = g1_det.step_frame(0u32, 0i32, 127i32)
+        f += 1u32
+    }
+    let fb1 = Vec.filled(FB_BYTES_U64, move 0u8)
+    let fb2 = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g1_det.render_rgba(mut fb1.view_of_mut()) == FB_BYTES)
+    assert(g2.render_rgba(mut fb2.view_of_mut()) == FB_BYTES)
+
+    let sram1 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let sram2 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g1_det.export_save(mut sram1.view_of_mut()) == SAVE_RAM_BYTES)
+    assert(g2.export_save(mut sram2.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let i: u64 = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(sram1[i] == sram2[i])
+        i += 1u64
+    }
+
+    let distinct: u32 = 0u32
+    let prev_rgb: u32 = 0u32
+    i = 0u64
+    while i < FB_BYTES_U64 {
+        assert(fb1[i] == fb2[i])
+        if (i & 3u64) == 0u64 {
+            assert(fb1[i + 3u64] == 0xFFu8)
+            let rgb = fb1[i].to_u32() | (fb1[i + 1u64].to_u32() << 8u32) | (fb1[i + 2u64].to_u32() << 16u32)
+            if rgb != prev_rgb {
+                distinct += 1u32
+                prev_rgb = rgb
+            }
+        }
+        i += 1u64
+    }
+    assert(distinct >= 64u32)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_hot_loop_zero_alloc(
+    mut g: GameState,
+    mut fb: [u8],
+    mut pcm: [f32],
+    mut tel: [u32],
+    mut sram: [u8],
+) -> u32 {
+    let ok: u32 = 0u32
+    let f: u32 = 0u32
+    while f < 120u32 {
+        let btn: u32 = if f == 40u32 {
+            BTN_Z.to_u32()
+        } else if f == 60u32 {
+            BTN_B.to_u32()
+        } else if f == 70u32 {
+            BTN_D_UP.to_u32()
+        } else if f == 75u32 {
+            BTN_A.to_u32()
+        } else if f == 85u32 {
+            BTN_B.to_u32()
+        } else if f == 95u32 {
+            BTN_START.to_u32()
+        } else if f == 105u32 {
+            BTN_START.to_u32()
+        } else {
+            0u32
+        }
+        let sx: i32 = if f < 40u32 { 40i32 } else { 0i32 }
+        let sy: i32 = if f < 40u32 { 110i32 } else { 0i32 }
+        let flags = g.step_frame(btn, sx, sy)
+        assert((flags & STEP_OK) != 0u32)
+        let fb_n = g.render_rgba(mut fb)
+        assert(fb_n == FB_BYTES)
+        let pcm_n = g.drain_audio(mut pcm)
+        assert(pcm_n == AUDIO_SAMPLES_PER_FRAME)
+        let tel_n = g.read_telemetry(mut tel)
+        assert(tel_n == TELEMETRY_WORDS)
+        if f == 100u32 {
+            let sn = g.export_save(mut sram)
+            assert(sn == SAVE_RAM_BYTES)
+            assert(g.load_save(sram) == 1u32)
+        }
+        ok += 1u32
+        f += 1u32
+    }
+    ok
+}
+
+test "hot_loop_zero_heap_allocations_budget" {
+    let g = GameState.new(123u32)
+    test_enter_playing_slot0(mut g)
+    // Drain initial startup audio buffered during Title/FileSelect setup
+    let warm_pcm = Vec.filled(AUDIO_RING_CAP, move 0.0f32)
+    let _ = g.drain_audio(mut warm_pcm.view_of_mut())
+
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    let pcm = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+    let tel = Vec.filled(TELEMETRY_WORDS_U64, move 0u32)
+    let sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+
+    let before = std.perf.heap_allocs()
+    let ran = run_hot_loop_zero_alloc(
+        mut g,
+        mut fb.view_of_mut(),
+        mut pcm.view_of_mut(),
+        mut tel.view_of_mut(),
+        mut sram.view_of_mut()
+    )
+    let after = std.perf.heap_allocs()
+    assert(ran == 120u32)
+    assert(after == before)
+}
+
+test "starter_3d_hard_reset_bit_exact_equivalence" {
+    let g = GameState.new(777u32)
+    let fresh = GameState.new(777u32)
+
+    // Mutate gameplay, minimap toggle (BTN_L), camera, Z-target, combat, transient player flags & save state
+    test_enter_playing_slot0(mut g)
+    let _ = g.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(!g.player.minimap_visible)
+    let _ = g.step_frame((BTN_Z | BTN_R | BTN_B).to_u32(), 127i32, 127i32)
+    let f: u32 = 0u32
+    while f < 25u32 {
+        let _ = g.step_frame(BTN_R.to_u32(), 127i32, 127i32)
+        f += 1u32
+    }
+    g.player.on_epona = true
+    g.player.lens_active = true
+    g.player.grounded = false
+    g.save.slots[0u64].rupees = 222u16
+    g.save.dirty = true
+
+    // Soft reset (hard == 0) restores full player/cam/flow/audio while keeping save_data & dirty intact
+    assert(g.reset(777u32, 0u32) == 1u32)
+    assert(g.mode is .Title)
+    assert(g.player.minimap_visible)
+    assert(!g.player.on_epona)
+    assert(!g.player.lens_active)
+    assert(g.player.grounded)
+    assert(!g.cam.z_locked)
+    assert(g.cam.z_navi is .Off)
+    assert(g.cam.z_snap_frames == 0u8)
+    assert(g.cam.pos.x == fresh.cam.pos.x && g.cam.pos.y == fresh.cam.pos.y && g.cam.pos.z == fresh.cam.pos.z)
+    assert(g.save.slots[0u64].rupees == 222u16)
+    assert(g.save.dirty)
+
+    // Re-mutate (Slot 0 is already occupied after soft reset, so START -> A enters Playing directly)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .Playing)
+    let _ = g.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(!g.player.minimap_visible)
+    let _ = g.step_frame(BTN_Z.to_u32(), 127i32, 127i32)
+    f = 0u32
+    while f < 20u32 {
+        let _ = g.step_frame(0u32, 127i32, 127i32)
+        f += 1u32
+    }
+    g.player.on_epona = true
+    g.player.lens_active = true
+    g.player.grounded = false
+    assert(g.reset(777u32, 1u32) == 1u32)
+
+    let tel_a: [u32; 20] = [0u32; 20]
+    let tel_b: [u32; 20] = [0u32; 20]
+    let fb_a = Vec.filled(FB_BYTES_U64, move 0u8)
+    let fb_b = Vec.filled(FB_BYTES_U64, move 0u8)
+    let sram_a = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let sram_b = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let pcm_a = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+    let pcm_b = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+
+    // Frame 0 immediate bit-exact check (catches stale camera & stale player/save fields)
+    assert(g.read_telemetry(mut tel_a) == TELEMETRY_WORDS)
+    assert(fresh.read_telemetry(mut tel_b) == TELEMETRY_WORDS)
+    let i: u64 = 0u64
+    while i < TELEMETRY_WORDS_U64 {
+        assert(tel_a[i] == tel_b[i])
+        i += 1u64
+    }
+    assert(g.render_rgba(mut fb_a.view_of_mut()) == FB_BYTES)
+    assert(fresh.render_rgba(mut fb_b.view_of_mut()) == FB_BYTES)
+    i = 0u64
+    while i < FB_BYTES_U64 {
+        assert(fb_a[i] == fb_b[i])
+        i += 1u64
+    }
+    assert(g.export_save(mut sram_a.view_of_mut()) == SAVE_RAM_BYTES)
+    assert(fresh.export_save(mut sram_b.view_of_mut()) == SAVE_RAM_BYTES)
+    i = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(sram_a[i] == sram_b[i])
+        i += 1u64
+    }
+    assert(g.drain_audio(mut pcm_a.view_of_mut()) == 0u32)
+    assert(fresh.drain_audio(mut pcm_b.view_of_mut()) == 0u32)
+
+    // Drive BOTH into Playing with identical inputs and verify bit-exact equality (catches stale minimap_visible)
+    test_enter_playing_slot0(mut g)
+    test_enter_playing_slot0(mut fresh)
+    let warm_a = Vec.filled(AUDIO_RING_CAP, move 0.0f32)
+    let warm_b = Vec.filled(AUDIO_RING_CAP, move 0.0f32)
+    let na = g.drain_audio(mut warm_a.view_of_mut())
+    let nb = fresh.drain_audio(mut warm_b.view_of_mut())
+    assert(na == nb)
+    i = 0u64
+    while i < na.to_u64() {
+        assert(warm_a[i] == warm_b[i])
+        i += 1u64
+    }
+
+    f = 0u32
+    while f < 10u32 {
+        let fa = g.step_frame(0u32, 32i32, 96i32)
+        let fb_flags = fresh.step_frame(0u32, 32i32, 96i32)
+        assert(fa == fb_flags)
+        assert(g.drain_audio(mut pcm_a.view_of_mut()) == AUDIO_SAMPLES_PER_FRAME)
+        assert(fresh.drain_audio(mut pcm_b.view_of_mut()) == AUDIO_SAMPLES_PER_FRAME)
+        i = 0u64
+        while i < AUDIO_SAMPLES_PER_FRAME_U64 {
+            assert(pcm_a[i] == pcm_b[i])
+            i += 1u64
+        }
+        f += 1u32
+    }
+
+    assert(g.read_telemetry(mut tel_a) == TELEMETRY_WORDS)
+    assert(fresh.read_telemetry(mut tel_b) == TELEMETRY_WORDS)
+    i = 0u64
+    while i < TELEMETRY_WORDS_U64 {
+        assert(tel_a[i] == tel_b[i])
+        i += 1u64
+    }
+    assert(g.render_rgba(mut fb_a.view_of_mut()) == FB_BYTES)
+    assert(fresh.render_rgba(mut fb_b.view_of_mut()) == FB_BYTES)
+    i = 0u64
+    while i < FB_BYTES_U64 {
+        assert(fb_a[i] == fb_b[i])
+        i += 1u64
+    }
+    assert(g.export_save(mut sram_a.view_of_mut()) == SAVE_RAM_BYTES)
+    assert(fresh.export_save(mut sram_b.view_of_mut()) == SAVE_RAM_BYTES)
+    i = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(sram_a[i] == sram_b[i])
+        i += 1u64
+    }
+}
+
+test "flow_transient_state_cleared_across_modes" {
+    let tel: [u32; 20] = [0u32; 20]
+
+    // (a) Pause -> Save & Quit while Z-locked + shield + sword + on_epona + lens_active -> Title
+    let g = GameState.new(101u32)
+    test_enter_playing_slot0(mut g)
+    let _ = g.step_frame((BTN_Z | BTN_R).to_u32(), 0i32, 0i32)
+    let f: u32 = 0u32
+    while f < 6u32 {
+        let _ = g.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame((BTN_R | BTN_B).to_u32(), 0i32, 0i32)
+    g.player.on_epona = true
+    g.player.lens_active = true
+    g.player.grounded = false
+    assert(g.cam.z_locked)
+    assert(g.cam.letterbox_px > 5.0f32)
+    assert(g.player.shield_up)
+    assert(g.player.sword_timer > 0u8)
+    assert(!(g.player.context_action is .None))
+
+    // Pause -> B (Save prompt) -> Down (Save & Quit) -> A
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let quit_flags = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+    assert((quit_flags & STEP_Z_TARGET_ACTIVE) == 0u32)
+    assert(g.cam.letterbox_px == 0.0f32)
+    let title_flags = g.step_frame(0u32, 0i32, 0i32)
+    assert((title_flags & STEP_Z_TARGET_ACTIVE) == 0u32)
+    assert(g.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(tel[0u64] == 0u32)
+    assert(tel[15u64] == 0u32)
+    assert((tel[19u64] & (TFLAG_ON_EPONA | TFLAG_LENS_ACTIVE | TFLAG_SHIELD_UP | TFLAG_SWORD_SWING)) == 0u32)
+    assert(((tel[19u64] >> TFLAG_CONTEXT_A_SHIFT) & 0x0Fu32) == 0u32)
+
+    // (b) load_save with blank SRAM while Z-locked in Playing -> FileSelect cleanly
+    let blank_g = GameState.new(202u32)
+    let blank_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(blank_g.export_save(mut blank_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let g2 = GameState.new(202u32)
+    test_enter_playing_slot0(mut g2)
+    let _ = g2.step_frame((BTN_Z | BTN_R).to_u32(), 0i32, 0i32)
+    f = 0u32
+    while f < 8u32 {
+        let _ = g2.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+        f += 1u32
+    }
+    g2.player.on_epona = true
+    g2.player.lens_active = true
+    assert(g2.load_save(blank_sram.view_of()) == 1u32)
+    assert(g2.mode is .FileSelect)
+    assert(g2.flow.fs_sub is .SlotList)
+    assert(g2.cam.letterbox_px == 0.0f32)
+    let fs_flags = g2.step_frame(0u32, 0i32, 0i32)
+    assert((fs_flags & STEP_Z_TARGET_ACTIVE) == 0u32)
+    assert(g2.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(tel[0u64] == 1u32)
+    assert(tel[15u64] == 0u32)
+    assert((tel[19u64] & (TFLAG_ON_EPONA | TFLAG_LENS_ACTIVE | TFLAG_SHIELD_UP | TFLAG_SWORD_SWING)) == 0u32)
+
+    // (c) load_save during Ocarina song flash clears song_flash_id immediately
+    let g3 = GameState.new(303u32)
+    test_enter_playing_slot0(mut g3)
+    let clean_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g3.export_save(mut clean_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let _ = g3.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    let seq: [u16; 6] = [BTN_C_LEFT, BTN_C_UP, BTN_C_RIGHT, BTN_C_LEFT, BTN_C_UP, BTN_C_RIGHT]
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let _ = g3.step_frame(0u32, 0i32, 0i32)
+        let _ = g3.step_frame(seq[i].to_u32(), 0i32, 0i32)
+        i += 1u64
+    }
+    assert(g3.flow.song_flash_id == 1u8)
+    assert(g3.load_save(clean_sram.view_of()) == 1u32)
+    assert(g3.mode is .Playing)
+    assert(g3.flow.song_flash_id == 0u8)
+    assert(g3.flow.song_flash_timer == 0u8)
+    assert(g3.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(((tel[19u64] >> TFLAG_SONG_FLASH_SHIFT) & 7u32) == 0u32)
+
+    // (d) Game Over -> Save & Quit and Victory Credits -> Title clear all transient play flags
+    let _ = g3.step_frame((BTN_Z | BTN_R | BTN_B).to_u32(), 0i32, 0i32)
+    g3.player.on_epona = true
+    g3.player.lens_active = true
+    g3.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    assert(g3.mode is .GameOver)
+    assert(g3.cam.z_navi is .Off)
+    assert(g3.cam.letterbox_px == 0.0f32)
+    assert(!g3.player.on_epona && !g3.player.lens_active && !g3.player.shield_up)
+    f = 0u32
+    while f < 31u32 {
+        let _ = g3.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g3.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.mode is .Title)
+    assert(g3.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(tel[15u64] == 0u32)
+
+    // Victory Credits -> Title clears transient flags
+    let _ = g3.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.mode is .Playing)
+    let _ = g3.step_frame((BTN_Z | BTN_R).to_u32(), 0i32, 0i32)
+    g3.player.on_epona = true
+    trigger_victory(mut g3)
+    assert(g3.mode is .VictoryCredits)
+    assert(g3.cam.z_navi is .Off)
+    assert(!g3.player.on_epona && !g3.player.shield_up)
+    f = 0u32
+    while f < 180u32 {
+        let _ = g3.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g3.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g3.mode is .Title)
+    assert(g3.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(tel[15u64] == 0u32)
+    assert((tel[19u64] & (TFLAG_ON_EPONA | TFLAG_LENS_ACTIVE | TFLAG_SHIELD_UP | TFLAG_SWORD_SWING)) == 0u32)
+}
+
+test "sram_forged_crc_schema_hardening_tail_name_last_slot" {
+    let g = GameState.new(33u32)
+    g.save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+    g.save.slots[0u64].rupees = 77u16
+    g.save.last_active_slot = 0u32
+    g.save.save_revision = 5u32
+    g.save.dirty = true
+
+    let baseline = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut baseline.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // (a) Forged valid CRC32 with non-zero byte in canonical 8-byte zero-pad tail [4084..4092]
+    let bad_tail0 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_tail0.view_of_mut(), baseline.view_of())
+    bad_tail0[4084u64] = 0xFFu8
+    test_recompute_sram_crc(mut bad_tail0)
+    assert(g.load_save(bad_tail0.view_of()) == 0u32)
+
+    let bad_tail7 = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_tail7.view_of_mut(), baseline.view_of())
+    bad_tail7[4091u64] = 0x01u8
+    test_recompute_sram_crc(mut bad_tail7)
+    assert(g.load_save(bad_tail7.view_of()) == 0u32)
+
+    // (b) Forged valid CRC32 with occupied == 1 and all-spaces player_name
+    let bad_name = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_name.view_of_mut(), baseline.view_of())
+    let k: u64 = 0u64
+    while k < 8u64 {
+        bad_name[16u64 + 2u64 + k] = 32u8
+        k += 1u64
+    }
+    test_recompute_sram_crc(mut bad_name)
+    assert(g.load_save(bad_name.view_of()) == 0u32)
+
+    // (c) Forged valid CRC32 with last_active_slot = 2 pointing to unoccupied slot 2
+    let bad_last = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    let _ = std.slice.copy_bytes(mut bad_last.view_of_mut(), baseline.view_of())
+    assert(bad_last[16u64 + 2u64 * SRAM_SLOT_BYTES] == 0u8)
+    let bl_v = bad_last.view_of_mut()
+    std.bytes.store_u32_le_slice(mut bl_v, 8u64, 2u32)
+    test_recompute_sram_crc(mut bad_last)
+    assert(g.load_save(bad_last.view_of()) == 0u32)
+
+    // Zero mutation guarantee (live state, dirty flag, and all 4096 bytes untouched)
+    assert(g.is_save_dirty())
+    assert(g.save.slots[0u64].rupees == 77u16)
+    let after = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut after.view_of_mut()) == SAVE_RAM_BYTES)
+    let i: u64 = 0u64
+    while i < SAVE_RAM_BYTES_U64 {
+        assert(after[i] == baseline[i])
+        i += 1u64
+    }
+}
+
+test "input_menu_nav_repeat_wraps_past_255" {
+    let inp = InputState.new()
+    let repeats_after_255: u32 = 0u32
+    let frame: u32 = 1u32
+    while frame <= 320u32 {
+        inp.update(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+        let expected = frame == 1u32 || (frame >= 21u32 && ((frame - 21u32) % 6u32) == 0u32)
+        assert(inp.nav(NAV_DOWN) == expected)
+        assert(inp.nav_hold_frames < NAV_REPEAT_DELAY + NAV_REPEAT_RATE)
+        if frame > 255u32 && expected {
+            repeats_after_255 += 1u32
+        }
+        frame += 1u32
+    }
+    assert(repeats_after_255 == 10u32)
+
+    inp.update(0u32, 0i32, 0i32)
+    assert(inp.nav_hold_frames == 0u8)
+    assert(!inp.nav(NAV_DOWN))
+}
+
+test "sram_boundary_counters_saturate_no_overflow_trap" {
+    let g = GameState.new(55u32)
+    test_enter_playing_slot0(mut g)
+    g.save.save_revision = 0xFFFF_FFFFu32
+    g.save.slots[0u64].play_time_frames = 0xFFFF_FFFF_FFFF_FFFFu64
+    g.save.slots[0u64].death_count = 0xFFFFu16
+
+    let raw = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g.export_save(mut raw.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // Reload boundary SRAM into fresh Playing handle and step without any overflow trap
+    let g2 = GameState.new(56u32)
+    test_enter_playing_slot0(mut g2)
+    assert(g2.load_save(raw.view_of()) == 1u32)
+    assert(g2.save.save_revision == 0xFFFF_FFFFu32)
+    assert(g2.save.slots[0u64].play_time_frames == 0xFFFF_FFFF_FFFF_FFFFu64)
+    assert(g2.save.slots[0u64].death_count == 0xFFFFu16)
+
+    // Step in Playing -> play_time_frames saturates cleanly at u64::MAX
+    let f_play = g2.step_frame(0u32, 0i32, 0i32)
+    assert((f_play & STEP_OK) != 0u32)
+    assert(g2.save.slots[0u64].play_time_frames == 0xFFFF_FFFF_FFFF_FFFFu64)
+
+    // Pause -> B (Save prompt) -> A (Save & Continue) -> save_revision saturates at u32::MAX
+    let _ = g2.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g2.mode is .Playing)
+    assert(g2.save.save_revision == 0xFFFF_FFFFu32)
+    assert(g2.save.dirty)
+
+    // Death with death_count == 0xFFFF and save_revision == 0xFFFF_FFFF saturates cleanly
+    g2.save.slots[0u64].hp_sixteenths = 0u16
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g2.mode is .GameOver)
+    assert(g2.save.slots[0u64].death_count == 0xFFFFu16)
+    assert(g2.save.save_revision == 0xFFFF_FFFFu32)
+
+    // File Select Options mutation & NameEntry creation with max revision saturate cleanly
+    let g3 = GameState.new(57u32)
+    assert(g3.load_save(raw.view_of()) == 1u32)
+    let _ = g3.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g3.flow.fs_cursor = 5u8
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.save.save_revision == 0xFFFF_FFFFu32)
+
+    // Long-running counters & huge active_boss_hp saturate cleanly during step_frame + render_rgba
+    g2.frame_count = 0xFFFF_FFFF_FFFF_FFFFu64
+    g2.flow.title_timer = 0xFFFF_FFFFu32
+    g2.flow.credits_frame = 0xFFFF_FFFFu32
+    g2.flow.dialogue_timer = 65535u16
+    g2.active_boss_hp = 0xFFFF_FFFFu32
+    g2.mode = .Title
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g2.frame_count == 0xFFFF_FFFF_FFFF_FFFFu64)
+    assert(g2.flow.title_timer == 0xFFFF_FFFFu32)
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g2.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+    g2.mode = .Playing
+    assert(g2.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+    g2.mode = .VictoryCredits
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g2.flow.credits_frame == 0xFFFF_FFFFu32)
+}
+
+test "flow_load_save_disarms_file_select_submodes" {
+    // Build occupied "ZELDA   " 250R SRAM and blank SRAM
+    let z_src = GameState.new(10u32)
+    z_src.save.slots[0u64].init_new_quest([90u8, 69u8, 76u8, 68u8, 65u8, 32u8, 32u8, 32u8])
+    z_src.save.slots[0u64].rupees = 250u16
+    z_src.save.slots[0u64].max_hp_sixteenths = 160u16
+    z_src.save.slots[0u64].hp_sixteenths = 160u16
+    z_src.save.last_active_slot = 0u32
+    z_src.save.save_revision = 7u32
+    let zelda_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(z_src.export_save(mut zelda_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let b_src = GameState.new(11u32)
+    let blank_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(b_src.export_save(mut blank_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // (a) NameEntry armed on empty Slot 0 -> load_save(zelda_sram) disarms to SlotList, START launches ZELDA
+    let g1 = GameState.new(12u32)
+    let _ = g1.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g1.mode is .FileSelect)
+    assert(g1.flow.fs_sub is .NameEntry)
+    assert(g1.load_save(zelda_sram.view_of()) == 1u32)
+    assert(g1.mode is .FileSelect)
+    assert(g1.flow.fs_sub is .SlotList)
+    assert(g1.flow.fs_cursor == 0u8)
+    assert(!g1.flow.erase_confirm_yes)
+    let _ = g1.step_frame(0u32, 0i32, 0i32)
+    let _ = g1.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g1.mode is .Playing)
+    assert(g1.save.slots[0u64].player_name[0u64] == 90u8)
+    assert(g1.save.slots[0u64].rupees == 250u16)
+
+    // (b) EraseConfirm armed -> load_save(blank_sram) disarms so D_RIGHT + A does NOT erase empty slot
+    let g2 = GameState.new(13u32)
+    assert(g2.load_save(zelda_sram.view_of()) == 1u32)
+    let _ = g2.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g2.flow.fs_cursor = 4u8
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    assert(g2.flow.fs_sub is .EraseConfirm)
+    assert(g2.flow.erase_confirm_yes)
+    assert(g2.load_save(blank_sram.view_of()) == 1u32)
+    assert(g2.flow.fs_sub is .SlotList)
+    assert(!g2.flow.erase_confirm_yes)
+    assert(g2.save.save_revision == 0u32)
+    assert(!g2.save.dirty)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_D_RIGHT.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g2.flow.fs_sub is .NameEntry)
+    assert(g2.save.save_revision == 0u32)
+    assert(!g2.save.dirty)
+
+    // (c) CopyPickDst armed -> load_save(blank_sram) disarms to SlotList
+    let g3 = GameState.new(14u32)
+    assert(g3.load_save(zelda_sram.view_of()) == 1u32)
+    let _ = g3.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g3.flow.fs_cursor = 3u8
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.flow.fs_sub is .CopyPickDst)
+    assert(g3.load_save(blank_sram.view_of()) == 1u32)
+    assert(g3.flow.fs_sub is .SlotList)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.flow.fs_sub is .NameEntry)
+    let _ = g3.step_frame(0u32, 0i32, 0i32)
+    let _ = g3.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g3.save.slots[0u64].occupied == 1u8)
+
+    // (d) OptionsMenu armed -> load_save(blank_sram) disarms to SlotList without mutating sound_mode
+    let g4 = GameState.new(15u32)
+    let _ = g4.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    g4.flow.fs_cursor = 5u8
+    let _ = g4.step_frame(0u32, 0i32, 0i32)
+    let _ = g4.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g4.flow.fs_sub is .OptionsMenu)
+    assert(g4.load_save(blank_sram.view_of()) == 1u32)
+    assert(g4.flow.fs_sub is .SlotList)
+    let _ = g4.step_frame(0u32, 0i32, 0i32)
+    let _ = g4.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g4.save.options.sound_mode == SOUND_STEREO)
+    assert(!g4.save.dirty)
+}
+
+test "flow_ocarina_dialogue_combat_clear_and_clock_pause_reset" {
+    let tel: [u32; 20] = [0u32; 20]
+
+    // (a) Ocarina entry mid-sword-slash clears sword_timer immediately
+    let g1 = GameState.new(20u32)
+    test_enter_playing_slot0(mut g1)
+    let _ = g1.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(g1.player.sword_timer > 0u8)
+    let _ = g1.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    assert(g1.mode is .OcarinaPlaying)
+    assert(g1.player.sword_timer == 0u8)
+    let f: u32 = 0u32
+    while f < 30u32 {
+        let _ = g1.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g1.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert((tel[19u64] & TFLAG_SWORD_SWING) == 0u32)
+
+    // (b) Ocarina entry mid-roll clears roll_timer & velocity (zero phantom roll after B exit)
+    let g2 = GameState.new(21u32)
+    test_enter_playing_slot0(mut g2)
+    let _ = g2.step_frame(0u32, 0i32, 127i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 127i32)
+    assert(g2.player.roll_timer > 0u8)
+    let _ = g2.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    assert(g2.mode is .OcarinaPlaying)
+    assert(g2.player.roll_timer == 0u8)
+    assert(g2.player.vel.x == 0.0f32 && g2.player.vel.z == 0.0f32)
+    let z_before = g2.player.pos.z
+    f = 0u32
+    while f < 30u32 {
+        let _ = g2.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g2.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(g2.mode is .Playing)
+    f = 0u32
+    while f < 10u32 {
+        let _ = g2.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(std.f32.abs(g2.player.pos.z - z_before) < 1.0e-4f32)
+
+    // (c) DialogueCutscene entry mid-sword-slash + shield clears combat timers & shield
+    let g3 = GameState.new(22u32)
+    test_enter_playing_slot0(mut g3)
+    g3.player.pos = Vec3.new(-4.0f32, 0.0f32, -4.5f32)
+    let _ = g3.step_frame((BTN_Z | BTN_R | BTN_B).to_u32(), 0i32, 0i32)
+    assert(g3.cam.z_locked && g3.player.shield_up && g3.player.sword_timer > 0u8)
+    let _ = g3.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g3.mode is .DialogueCutscene)
+    assert(g3.player.sword_timer == 0u8)
+    assert(g3.player.roll_timer == 0u8)
+    assert(!g3.player.shield_up)
+    f = 0u32
+    while f < 25u32 {
+        let _ = g3.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g3.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert((tel[19u64] & (TFLAG_SWORD_SWING | TFLAG_SHIELD_UP)) == 0u32)
+
+    // (d) load_save resets clock_sub_accum & pause_page (zero 1-tick clock drift or stale pause tab)
+    let hf_src = GameState.new(23u32)
+    hf_src.save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+    hf_src.save.slots[0u64].spawn_zone_id = ZONE_HYRULE_FIELD
+    hf_src.save.slots[0u64].day_time = TIME_MORNING_DEFAULT
+    hf_src.save.slots[0u64].is_night = 0u8
+    hf_src.save.last_active_slot = 0u32
+    let hf_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(hf_src.export_save(mut hf_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let ga = GameState.new(24u32)
+    let gb = GameState.new(24u32)
+    test_enter_playing_slot0(mut ga)
+    test_enter_playing_slot0(mut gb)
+    assert(ga.load_save(hf_sram.view_of()) == 1u32)
+    let _ = ga.step_frame(0u32, 0i32, 0i32)
+    assert(ga.flow.clock_sub_accum > 0u32)
+    let _ = ga.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = ga.step_frame(0u32, 0i32, 0i32)
+    let _ = ga.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    let _ = ga.step_frame(0u32, 0i32, 0i32)
+    let _ = ga.step_frame(BTN_R.to_u32(), 0i32, 0i32)
+    assert(ga.flow.pause_page == 2u8)
+
+    assert(ga.load_save(hf_sram.view_of()) == 1u32)
+    assert(gb.load_save(hf_sram.view_of()) == 1u32)
+    assert(ga.flow.clock_sub_accum == 0u32)
+    assert(ga.flow.pause_page == 0u8)
+    let _ = ga.step_frame(0u32, 0i32, 0i32)
+    let _ = gb.step_frame(0u32, 0i32, 0i32)
+    assert(ga.save.slots[0u64].day_time == gb.save.slots[0u64].day_time)
+
+    // (e) Sun's Song zeroes clock_sub_accum (no 21-tick jump from Day remainder / Night denom 75)
+    let gs = GameState.new(25u32)
+    test_enter_playing_slot0(mut gs)
+    gs.zone_id = ZONE_HYRULE_FIELD
+    gs.save.slots[0u64].day_time = TIME_DAWN
+    gs.save.slots[0u64].is_night = 0u8
+    gs.flow.clock_sub_accum = 0u32
+    f = 0u32
+    while f < 14u32 {
+        let _ = gs.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(gs.flow.clock_sub_accum == 1094u32)
+    let _ = gs.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    let sun_seq: [u16; 6] = [BTN_C_RIGHT, BTN_C_DOWN, BTN_C_UP, BTN_C_RIGHT, BTN_C_DOWN, BTN_C_UP]
+    let k: u64 = 0u64
+    while k < 6u64 {
+        let _ = gs.step_frame(0u32, 0i32, 0i32)
+        let _ = gs.step_frame(sun_seq[k].to_u32(), 0i32, 0i32)
+        k += 1u64
+    }
+    assert(gs.save.slots[0u64].day_time == 0xC200u16)
+    assert(gs.save.slots[0u64].is_night == 1u8)
+    assert(gs.flow.clock_sub_accum == 0u32)
+    let _ = gs.step_frame(0u32, 0i32, 0i32)
+    let _ = gs.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = gs.step_frame(0u32, 0i32, 0i32)
+    assert(gs.save.slots[0u64].day_time == 0xC206u16)
+
+    // (f) Child -> Adult Time Skip unequips Child-only Deku Shield (1 -> 0)
+    gs.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT | SHIELD_HYLIAN_BIT
+    gs.save.slots[0u64].equipped_gear[1u64] = 1u8
+    assert(trigger_time_skip(mut gs, true))
+    assert(gs.save.slots[0u64].era == ERA_ADULT)
+    assert(gs.save.slots[0u64].equipped_gear[1u64] == 0u8)
+}
+
+test "starter_3d_z_target_no_zombie_freesnap" {
+    let g = GameState.new(61u32)
+    test_enter_playing_slot0(mut g)
+
+    // Place Link > 16m from all 3 targets to trigger Switch-mode FreeSnap (18f timer)
+    g.player.pos = Vec3.new(15.6f32, 0.0f32, 5.6f32)
+    let f_snap = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert((f_snap & STEP_Z_TARGET_ACTIVE) != 0u32)
+    assert(g.cam.z_navi is .FreeSnap)
+    assert(g.cam.z_snap_frames == 18u8)
+
+    // Move within < 16m range while z_snap_frames is still active, then press BTN_Z to lock
+    let _ = g.step_frame(0u32, -127i32, 127i32)
+    let _ = g.step_frame(0u32, -127i32, 127i32)
+    let _ = g.step_frame(0u32, -127i32, 127i32)
+    let _ = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(g.cam.z_locked)
+    assert(g.cam.z_snap_frames == 0u8)
+
+    // Hold lock for 100 idle frames, then press BTN_Z to unlock
+    let f: u32 = 0u32
+    while f < 100u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    let _ = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(!g.cam.z_locked)
+    assert(g.cam.z_navi is .Off)
+    assert(g.cam.z_snap_frames == 0u8)
+
+    // 20 subsequent idle frames MUST produce 0 zombie FreeSnap frames
+    let tel: [u32; 20] = [0u32; 20]
+    f = 0u32
+    while f < 20u32 {
+        let idle_flags = g.step_frame(0u32, 0i32, 0i32)
+        assert((idle_flags & STEP_Z_TARGET_ACTIVE) == 0u32)
+        assert(g.cam.z_navi is .Off)
+        assert(g.read_telemetry(mut tel) == TELEMETRY_WORDS)
+        assert(tel[15u64] == 0u32)
+        f += 1u32
+    }
+
+    // Hold mode also clears stale z_snap_frames on lock and release
+    g.cam.z_snap_frames = 12u8
+    g.save.options.z_target_mode = ZTARGET_HOLD
+    let _ = g.step_frame(BTN_Z.to_u32(), 0i32, 0i32)
+    assert(g.cam.z_locked)
+    assert(g.cam.z_snap_frames == 0u8)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(!g.cam.z_locked)
+    assert(g.cam.z_navi is .Off)
+    assert(g.cam.z_snap_frames == 0u8)
+}
+
+test "sky_hud_celestials_visible_all_times_and_horizon_pitch" {
+    let fb = Vec.filled(FB_PIXELS, move COL_BLACK)
+
+    // 1. Verify horizon_y tracks cam.fwd pitch within <= 2 px (level=120, down~66, up~174)
+    let light_noon = compute_sky_lighting(TIME_NOON, .HyruleField)
+    let cam_game = CameraBasis.look_at(Vec3.new(0.0f32, 2.65f32, 10.3f32), Vec3.new(0.0f32, 1.15f32, 4.5f32))
+    draw_sky_and_celestials(mut fb.view_of_mut(), cam_game, 0.14f32, light_noon, 0u64)
+    // True 3D horizon for cam_game is y = 66.25 px; row 66 must be horizon_rgb (not zenith or ground)
+    let row65 = fb[65u64 * FB_WIDTH_U64 + 10u64]
+    let row66 = fb[66u64 * FB_WIDTH_U64 + 10u64]
+    let row149 = fb[149u64 * FB_WIDTH_U64 + 10u64]
+    assert(row66 == light_noon.horizon_rgb)
+    assert(row65 != light_noon.horizon_rgb)
+    assert(row149 != light_noon.horizon_rgb)
+
+    // Looking up (fwd.y > 0) moves horizon DOWN below center (~173 px)
+    let cam_up = CameraBasis.look_at(Vec3.new(0.0f32, 1.15f32, 10.3f32), Vec3.new(0.0f32, 2.65f32, 4.5f32))
+    draw_sky_and_celestials(mut fb.view_of_mut(), cam_up, -0.14f32, light_noon, 0u64)
+    assert(fb[173u64 * FB_WIDTH_U64 + 10u64] == light_noon.horizon_rgb)
+
+    // 2. Verify ALL 5 canonical times render >= 100 core pixels across 360-deg yaw sweep on BOTH cameras
+    let times: [u16; 5] = [TIME_MIDNIGHT, TIME_DAWN, TIME_MORNING_DEFAULT, TIME_NOON, TIME_DUSK]
+    let sun_core = pack_rgba(255u32, 252u32, 220u32, 255u32)
+    let moon_core = pack_rgba(230u32, 240u32, 255u32, 255u32)
+
+    let ti: u64 = 0u64
+    while ti < 5u64 {
+        let light = compute_sky_lighting(times[ti], .HyruleField)
+        let target_core = if light.night_factor > 0.5f32 { moon_core } else { sun_core }
+        let max_level: u32 = 0u32
+        let max_game: u32 = 0u32
+        let step: u32 = 0u32
+        while step < 36u32 {
+            let yaw = (step.to_f32() / 36.0f32) * std.f32.TAU
+            let (sy, cy) = std.f32.sin_cos(yaw)
+
+            // Level camera
+            let cl = CameraBasis.look_at(Vec3.new(0.0f32, 2.0f32, 0.0f32), Vec3.new(sy * 5.8f32, 2.0f32, -cy * 5.8f32))
+            draw_sky_and_celestials(mut fb.view_of_mut(), cl, 0.0f32, light, 0u64)
+            let cnt_l: u32 = 0u32
+            let p: u64 = 0u64
+            while p < FB_PIXELS {
+                if fb[p] == target_core {
+                    cnt_l += 1u32
+                }
+                p += 1u64
+            }
+            if cnt_l > max_level {
+                max_level = cnt_l
+            }
+
+            // Gameplay downward-pitched follow camera (dy = -1.5 over dist = 5.8)
+            let cg = CameraBasis.look_at(Vec3.new(0.0f32, 2.65f32, 0.0f32), Vec3.new(sy * 5.8f32, 1.15f32, -cy * 5.8f32))
+            draw_sky_and_celestials(mut fb.view_of_mut(), cg, 0.14f32, light, 0u64)
+            let cnt_g: u32 = 0u32
+            p = 0u64
+            while p < FB_PIXELS {
+                if fb[p] == target_core {
+                    cnt_g += 1u32
+                }
+                p += 1u64
+            }
+            if cnt_g > max_game {
+                max_game = cnt_g
+            }
+            step += 1u32
+        }
+        assert(max_level >= 100u32)
+        assert(max_game >= 100u32)
+        ti += 1u64
+    }
+
+    // 3. Full rendered Playing scene shows Noon Sun & Midnight Moon cleanly above North Temple lintel
+    let g = GameState.new(71u32)
+    test_enter_playing_slot0(mut g)
+    let rgba = Vec.filled(FB_BYTES_U64, move 0u8)
+    g.save.slots[0u64].day_time = TIME_NOON
+    assert(g.render_rgba(mut rgba.view_of_mut()) == FB_BYTES)
+    let noon_px: u32 = 0u32
+    let bi: u64 = 0u64
+    while bi < FB_BYTES_U64 {
+        if rgba[bi] == 255u8 && rgba[bi + 1u64] == 252u8 && rgba[bi + 2u64] == 220u8 {
+            noon_px += 1u32
+        }
+        bi += 4u64
+    }
+    assert(noon_px >= 100u32)
+
+    g.save.slots[0u64].day_time = TIME_MIDNIGHT
+    assert(g.render_rgba(mut rgba.view_of_mut()) == FB_BYTES)
+    let moon_px: u32 = 0u32
+    bi = 0u64
+    while bi < FB_BYTES_U64 {
+        if rgba[bi] == 230u8 && rgba[bi + 1u64] == 240u8 && rgba[bi + 2u64] == 255u8 {
+            moon_px += 1u32
+        }
+        bi += 4u64
+    }
+    assert(moon_px >= 100u32)
+}
+
+test "raster_math3d_nan_inf_pool_rejection" {
+    let nan = 0.0f32 / 0.0f32
+    let inf = 1.0f32 / 0.0f32
+    let cam = CameraBasis.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let light = compute_sky_lighting(TIME_NOON, .KokiriForest)
+    let r = Rasterizer.new()
+    r.begin_frame()
+
+    // NaN / Inf alpha tris and billboards must NOT consume fixed 256-slot pools
+    let k: u32 = 0u32
+    while k < 32u32 {
+        r.draw_world_tri(
+            cam, light,
+            Vec3.new(nan, 0.0f32, -3.0f32),
+            Vec3.new(1.0f32, 0.0f32, -3.0f32),
+            Vec3.new(0.0f32, 1.0f32, -3.0f32),
+            0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+            COL_WHITE, .Solid, 2u16, 1u8, 0u32
+        )
+        r.draw_world_tri(
+            cam, light,
+            Vec3.new(inf, 0.0f32, -3.0f32),
+            Vec3.new(1.0f32, 0.0f32, -3.0f32),
+            Vec3.new(0.0f32, 1.0f32, -3.0f32),
+            0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32,
+            COL_WHITE, .Solid, 2u16, 1u8, 0u32
+        )
+        r.push_billboard(cam, Vec3.new(nan, 1.0f32, -3.0f32), 0.5f32, 0.5f32, COL_GOLD, 0u16, 0u16)
+        r.push_billboard(cam, Vec3.new(0.0f32, 1.0f32, inf), 0.5f32, 0.5f32, COL_GOLD, 0u16, 0u16)
+        r.push_billboard(cam, Vec3.new(0.0f32, 1.0f32, -3.0f32), nan, 0.5f32, COL_GOLD, 0u16, 0u16)
+        k += 1u32
+    }
+    assert(r.alpha_tris.len() == 0u64)
+    assert(r.billboards.len() == 0u64)
+
+    // NaN / Inf FrustumSphere and resolve_wall_slide guards
+    assert(!cam.sphere_visible(FrustumSphere { cx: nan, cy: 0.0f32, cz: -5.0f32, r: 1.0f32 }))
+    assert(!cam.sphere_visible(FrustumSphere { cx: 0.0f32, cy: 0.0f32, cz: -5.0f32, r: nan }))
+    let walls: [Aabb; 2] = [
+        Aabb { min: Vec3.new(nan, 0.0f32, -2.0f32), max: Vec3.new(2.0f32, 3.0f32, -1.0f32) },
+        Aabb { min: Vec3.new(-2.0f32, 0.0f32, -2.0f32), max: Vec3.new(2.0f32, 3.0f32, -1.0f32) },
+    ]
+    let (res_nan, hit_nan) = resolve_wall_slide(Vec3.new(nan, 0.0f32, 0.0f32), 0.42f32, 1.25f32, walls)
+    assert(!hit_nan && res_nan.is_finite())
+    let (res_ok, hit_ok) = resolve_wall_slide(Vec3.new(0.0f32, 0.0f32, -0.8f32), 0.42f32, 1.25f32, walls)
+    assert(hit_ok && res_ok.is_finite() && res_ok.z >= -0.59f32)
+}
+
+test "flow_title_file_select_resets_zone_and_outdoor_sky" {
+    let tel: [u32; 20] = [0u32; 20]
+    let fb_test = Vec.filled(FB_BYTES_U64, move 0u8)
+    let fb_ref = Vec.filled(FB_BYTES_U64, move 0u8)
+
+    // Helper: create Adult Overworld SRAM (era=1, Hyrule Field) and blank SRAM
+    let adult_src = GameState.new(101u32)
+    adult_src.save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+    adult_src.save.slots[0u64].era = ERA_ADULT
+    adult_src.save.slots[0u64].spawn_zone_id = ZONE_HYRULE_FIELD
+    adult_src.save.last_active_slot = 0u32
+    let adult_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(adult_src.export_save(mut adult_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let blank_src = GameState.new(102u32)
+    let blank_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(blank_src.export_save(mut blank_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // (a) Natural Adult Link Save & Quit -> commits spawn_zone_id=TempleOfTime(6), resets live zone_id=0 on Title
+    let g = GameState.new(103u32)
+    test_enter_playing_slot0(mut g)
+    assert(g.load_save(adult_sram.view_of()) == 1u32)
+    assert(g.zone_id == ZONE_HYRULE_FIELD)
+    // Pause -> B -> Down -> A (Save & Quit)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+    assert(g.save.slots[0u64].spawn_zone_id == ZONE_TEMPLE_OF_TIME)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+
+    // Re-launch Slot 0 from FileSelect -> MUST spawn cleanly in Temple of Time (6)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .FileSelect)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(g.zone_id == ZONE_TEMPLE_OF_TIME)
+
+    // Save & Quit from Temple of Time (6) -> Title must be bit-identical to fresh Title at same frame_count
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Title)
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+    assert(g.read_telemetry(mut tel) == TELEMETRY_WORDS)
+    assert(tel[1u64] == 0u32)
+
+    let ref_t = GameState.new(103u32)
+    while ref_t.frame_count < g.frame_count {
+        let _ = ref_t.step_frame(0u32, 0i32, 0i32)
+    }
+    assert(g.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+    assert(ref_t.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+    let i: u64 = 0u64
+    while i < FB_BYTES_U64 {
+        assert(fb_test[i] == fb_ref[i])
+        i += 1u64
+    }
+
+    // (b) Fire Temple (27) & Shadow Temple (29): Pause Save & Quit, GameOver Save & Quit, Victory -> Title
+    let indoor_zones: [u16; 2] = [ZONE_FIRE_TEMPLE, ZONE_SHADOW_TEMPLE]
+    let zi: u64 = 0u64
+    while zi < 2u64 {
+        let z = indoor_zones[zi]
+
+        // Pause -> Save & Quit
+        let gp = GameState.new(104u32)
+        test_enter_playing_slot0(mut gp)
+        gp.zone_id = z
+        let _ = gp.step_frame(0u32, 0i32, 0i32)
+        let _ = gp.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+        let _ = gp.step_frame(0u32, 0i32, 0i32)
+        let _ = gp.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+        let _ = gp.step_frame(0u32, 0i32, 0i32)
+        let _ = gp.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+        let _ = gp.step_frame(0u32, 0i32, 0i32)
+        let _ = gp.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+        assert(gp.mode is .Title)
+        assert(gp.zone_id == ZONE_KOKIRI_FOREST)
+        assert(gp.save.slots[0u64].spawn_zone_id == z)
+        let rp = GameState.new(104u32)
+        while rp.frame_count < gp.frame_count {
+            let _ = rp.step_frame(0u32, 0i32, 0i32)
+        }
+        assert(gp.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+        assert(rp.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+        i = 0u64
+        while i < FB_BYTES_U64 {
+            assert(fb_test[i] == fb_ref[i])
+            i += 1u64
+        }
+
+        // GameOver -> Save & Quit
+        let gg = GameState.new(105u32)
+        test_enter_playing_slot0(mut gg)
+        gg.zone_id = z
+        gg.save.slots[0u64].hp_sixteenths = 0u16
+        let _ = gg.step_frame(0u32, 0i32, 0i32)
+        assert(gg.mode is .GameOver)
+        let f: u32 = 0u32
+        while f < 31u32 {
+            let _ = gg.step_frame(0u32, 0i32, 0i32)
+            f += 1u32
+        }
+        let _ = gg.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+        let _ = gg.step_frame(0u32, 0i32, 0i32)
+        let _ = gg.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+        assert(gg.mode is .Title)
+        assert(gg.zone_id == ZONE_KOKIRI_FOREST)
+        assert(gg.save.slots[0u64].spawn_zone_id == z)
+        let rg = GameState.new(105u32)
+        while rg.frame_count < gg.frame_count {
+            let _ = rg.step_frame(0u32, 0i32, 0i32)
+        }
+        assert(gg.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+        assert(rg.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+        i = 0u64
+        while i < FB_BYTES_U64 {
+            assert(fb_test[i] == fb_ref[i])
+            i += 1u64
+        }
+
+        // VictoryCredits -> Title
+        let gv = GameState.new(106u32)
+        test_enter_playing_slot0(mut gv)
+        gv.zone_id = z
+        trigger_victory(mut gv)
+        f = 0u32
+        while f < 181u32 {
+            let _ = gv.step_frame(0u32, 0i32, 0i32)
+            f += 1u32
+        }
+        let _ = gv.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+        assert(gv.mode is .Title)
+        assert(gv.zone_id == ZONE_KOKIRI_FOREST)
+        let rv = GameState.new(106u32)
+        while rv.frame_count < gv.frame_count {
+            let _ = rv.step_frame(0u32, 0i32, 0i32)
+        }
+        assert(gv.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+        assert(rv.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+        i = 0u64
+        while i < FB_BYTES_U64 {
+            assert(fb_test[i] == fb_ref[i])
+            i += 1u64
+        }
+
+        // load_save(blank_sram) from dungeon -> FileSelect -> BTN_B -> Title
+        let gl = GameState.new(107u32)
+        test_enter_playing_slot0(mut gl)
+        gl.zone_id = z
+        assert(gl.load_save(blank_sram.view_of()) == 1u32)
+        assert(gl.mode is .FileSelect)
+        assert(gl.zone_id == ZONE_KOKIRI_FOREST)
+        assert(gl.read_telemetry(mut tel) == TELEMETRY_WORDS)
+        assert(tel[1u64] == 0u32)
+
+        // Compare FileSelect immediately AND after BTN_B -> Title
+        let rfs = GameState.new(107u32)
+        let _ = rfs.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+        while rfs.frame_count < gl.frame_count {
+            let _ = rfs.step_frame(0u32, 0i32, 0i32)
+        }
+        assert(gl.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+        assert(rfs.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+        i = 0u64
+        while i < FB_BYTES_U64 {
+            assert(fb_test[i] == fb_ref[i])
+            i += 1u64
+        }
+        let _ = gl.step_frame(0u32, 0i32, 0i32)
+        let _ = gl.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+        assert(gl.mode is .Title)
+        assert(gl.zone_id == ZONE_KOKIRI_FOREST)
+        let rt2 = GameState.new(107u32)
+        while rt2.frame_count < gl.frame_count {
+            let _ = rt2.step_frame(0u32, 0i32, 0i32)
+        }
+        assert(gl.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+        assert(rt2.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+        i = 0u64
+        while i < FB_BYTES_U64 {
+            assert(fb_test[i] == fb_ref[i])
+            i += 1u64
+        }
+
+        zi += 1u64
+    }
+
+    // (c) Defense-in-depth: render_rgba uses outdoor sky on Title/FileSelect even if zone_id mutated directly,
+    // and load_save on Title/FileSelect clears stale zone_id back to KokiriForest
+    let gd = GameState.new(108u32)
+    let _ = gd.step_frame(0u32, 0i32, 0i32)
+    gd.zone_id = ZONE_SHADOW_TEMPLE
+    let rd = GameState.new(108u32)
+    let _ = rd.step_frame(0u32, 0i32, 0i32)
+    assert(gd.render_rgba(mut fb_test.view_of_mut()) == FB_BYTES)
+    assert(rd.render_rgba(mut fb_ref.view_of_mut()) == FB_BYTES)
+    i = 0u64
+    while i < FB_BYTES_U64 {
+        assert(fb_test[i] == fb_ref[i])
+        i += 1u64
+    }
+    assert(gd.load_save(blank_sram.view_of()) == 1u32)
+    assert(gd.mode is .Title)
+    assert(gd.zone_id == ZONE_KOKIRI_FOREST)
+}
+
+test "flow_minimap_boss_collapse_reset_across_sessions" {
+    let fb_a = Vec.filled(FB_BYTES_U64, move 0u8)
+    let fb_b = Vec.filled(FB_BYTES_U64, move 0u8)
+
+    // Build distinct Slot 0 SRAM for cross-session load_save test
+    let other_src = GameState.new(201u32)
+    other_src.save.slots[0u64].init_new_quest([90u8, 69u8, 76u8, 68u8, 65u8, 32u8, 32u8, 32u8])
+    other_src.save.slots[0u64].rupees = 123u16
+    other_src.save.last_active_slot = 0u32
+    let other_sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(other_src.export_save(mut other_sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    // (a) BTN_L toggles minimap off and PERSISTS across Pause/Resume, Save & Continue, and Ocarina
+    let g = GameState.new(202u32)
+    test_enter_playing_slot0(mut g)
+    assert(g.player.minimap_visible)
+    let _ = g.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(!g.player.minimap_visible)
+
+    // Pause -> Resume keeps minimap hidden
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .PauseSubscreen)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(!g.player.minimap_visible)
+
+    // Ocarina -> B Exit keeps minimap hidden
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_D_UP.to_u32(), 0i32, 0i32)
+    assert(g.mode is .OcarinaPlaying)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    assert(g.mode is .Playing)
+    assert(!g.player.minimap_visible)
+
+    // Pollute active_boss_hp & collapse_timer_frames before load_save
+    g.active_boss_hp = 40u32
+    g.collapse_timer_frames = 3600u32
+
+    // (b) Cross-session load_save resets minimap_visible=true, active_boss_hp=0, collapse_timer_frames=0
+    assert(g.load_save(other_sram.view_of()) == 1u32)
+    assert(g.mode is .Playing)
+    assert(g.player.minimap_visible)
+    assert(g.active_boss_hp == 0u32)
+    assert(g.collapse_timer_frames == 0u32)
+
+    let g_ref = GameState.new(202u32)
+    test_enter_playing_slot0(mut g_ref)
+    assert(g_ref.load_save(other_sram.view_of()) == 1u32)
+    assert(g.render_rgba(mut fb_a.view_of_mut()) == FB_BYTES)
+    assert(g_ref.render_rgba(mut fb_b.view_of_mut()) == FB_BYTES)
+    let y: u64 = 188u64
+    while y < 232u64 {
+        let x: u64 = 256u64
+        while x < 312u64 {
+            let off = (y * FB_WIDTH_U64 + x) * 4u64
+            assert(fb_a[off] == fb_b[off])
+            assert(fb_a[off + 1u64] == fb_b[off + 1u64])
+            assert(fb_a[off + 2u64] == fb_b[off + 2u64])
+            assert(fb_a[off + 3u64] == fb_b[off + 3u64])
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    // (c) Pause -> Save & Quit -> FileSelect -> Create & Launch brand-new Slot 1 resets minimap, boss HP & timer
+    let g2 = GameState.new(203u32)
+    test_enter_playing_slot0(mut g2)
+    let _ = g2.step_frame(BTN_L.to_u32(), 0i32, 0i32)
+    assert(!g2.player.minimap_visible)
+    g2.active_boss_hp = 24u32
+    g2.collapse_timer_frames = 1800u32
+    // Pause -> B -> Down -> A (Save & Quit)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_B.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g2.mode is .Title)
+    assert(g2.player.minimap_visible)
+    assert(g2.active_boss_hp == 0u32)
+    assert(g2.collapse_timer_frames == 0u32)
+
+    // Title -> FileSelect -> Down (Slot 1) -> A (NameEntry) -> START (Create) -> A (Launch Slot 1)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g2.mode is .Playing)
+    assert(g2.active_slot == 1u8)
+    assert(g2.player.minimap_visible)
+    assert(g2.active_boss_hp == 0u32)
+    assert(g2.collapse_timer_frames == 0u32)
+
+    // Clean reference creating & launching Slot 1 directly
+    let g2_ref = GameState.new(203u32)
+    let _ = g2_ref.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2_ref.step_frame(0u32, 0i32, 0i32)
+    let _ = g2_ref.step_frame(BTN_D_DOWN.to_u32(), 0i32, 0i32)
+    let _ = g2_ref.step_frame(0u32, 0i32, 0i32)
+    let _ = g2_ref.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g2_ref.step_frame(0u32, 0i32, 0i32)
+    let _ = g2_ref.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g2_ref.step_frame(0u32, 0i32, 0i32)
+    let _ = g2_ref.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    assert(g2_ref.mode is .Playing)
+    assert(g2_ref.active_slot == 1u8)
+
+    assert(g2.render_rgba(mut fb_a.view_of_mut()) == FB_BYTES)
+    assert(g2_ref.render_rgba(mut fb_b.view_of_mut()) == FB_BYTES)
+    y = 188u64
+    while y < 232u64 {
+        let x: u64 = 256u64
+        while x < 312u64 {
+            let off = (y * FB_WIDTH_U64 + x) * 4u64
+            assert(fb_a[off] == fb_b[off])
+            assert(fb_a[off + 1u64] == fb_b[off + 1u64])
+            assert(fb_a[off + 2u64] == fb_b[off + 2u64])
+            assert(fb_a[off + 3u64] == fb_b[off + 3u64])
+            x += 1u64
+        }
+        y += 1u64
+    }
+}
+
+test "sky_hud_extreme_reticle_and_hud_bounds_safe" {
+    let nan = 0.0f32 / 0.0f32
+    let inf = 1.0f32 / 0.0f32
+    let fb = Vec.filled(FB_PIXELS, move COL_BLACK)
+    let cam = CameraBasis.look_at(Vec3.zero(), Vec3.new(0.0f32, 0.0f32, -5.0f32))
+    let flow = FlowState.new()
+    let save = SaveData.new()
+    save.slots[0u64].init_new_quest([76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8])
+
+    let targets: [TargetProp; 4] = [
+        TargetProp {
+            pos: Vec3.new(1.0e20f32, 0.0f32, -0.25f32),
+            radius: 0.5f32,
+            height: 1.5f32,
+            color: COL_WHITE,
+            kind: 0u16,
+            hp: 0u16,
+            max_hp: 0u16,
+            navi: .Blue,
+            active: true,
+        },
+        TargetProp {
+            pos: Vec3.new(-1.0e20f32, 1.0e20f32, -0.25f32),
+            radius: 0.5f32,
+            height: 1.5f32,
+            color: COL_WHITE,
+            kind: 1u16,
+            hp: 0u16,
+            max_hp: 0u16,
+            navi: .Yellow,
+            active: true,
+        },
+        TargetProp {
+            pos: Vec3.new(nan, inf, -1.0f32),
+            radius: 0.5f32,
+            height: nan,
+            color: COL_WHITE,
+            kind: 2u16,
+            hp: 0u16,
+            max_hp: 0u16,
+            navi: .Green,
+            active: true,
+        },
+        TargetProp {
+            pos: Vec3.new(0.0f32, 0.0f32, -5.0f32),
+            radius: 0.5f32,
+            height: 0.0f32,
+            color: COL_WHITE,
+            kind: 0u16,
+            hp: 0u16,
+            max_hp: 0u16,
+            navi: .Blue,
+            active: true,
+        },
+    ]
+
+    let player = PlayerState.default()
+    player.pos = Vec3.new(1.0e20f32, 0.0f32, -1.0e20f32)
+    let cam_st = CameraState.default()
+    cam_st.z_locked = true
+    cam_st.z_navi = .Blue
+    cam_st.letterbox_px = 1.0e20f32
+
+    // Synthetic huge / NaN / Inf reticle targets & extreme letterbox/player positions MUST NOT trap
+    let tidx: u8 = 0u8
+    while tidx < 3u8 {
+        cam_st.z_target_idx = tidx
+        draw_hud_overlay(
+            mut fb.view_of_mut(), .Playing, 12u64, ZONE_KOKIRI_FOREST, 0u8,
+            0u32, 0u32, flow, player, cam_st, save, targets, cam
+        )
+        tidx += 1u8
+    }
+    player.pos = Vec3.new(nan, 0.0f32, inf)
+    cam_st.letterbox_px = nan
+    cam_st.z_target_idx = 0u8
+    draw_hud_overlay(
+        mut fb.view_of_mut(), .Playing, 12u64, ZONE_KOKIRI_FOREST, 0u8,
+        0u32, 0u32, flow, player, cam_st, save, targets, cam
+    )
+
+    // Direct extreme hud_fill_rect / hud_fill_rect_alpha calls MUST NOT overflow checked i32
+    hud_fill_rect(mut fb.view_of_mut(), 2147483640i32, 10i32, 16i32, 16i32, COL_GOLD)
+    hud_fill_rect(mut fb.view_of_mut(), -2147483640i32, -2147483640i32, 16i32, 16i32, COL_GOLD)
+    hud_fill_rect_alpha(mut fb.view_of_mut(), 2147483640i32, 2147483640i32, 16i32, 16i32, COL_GOLD)
+
+    // Normal on-screen locked target (index 3 at center (160, 120)) MUST still draw its Navi reticle
+    let fb_on = Vec.filled(FB_PIXELS, move COL_BLACK)
+    player.pos = Vec3.zero()
+    cam_st.letterbox_px = 0.0f32
+    cam_st.z_target_idx = 3u8
+    cam_st.z_navi = .Blue
+    draw_hud_overlay(
+        mut fb_on.view_of_mut(), .Playing, 0u64, ZONE_KOKIRI_FOREST, 0u8,
+        0u32, 0u32, flow, player, cam_st, save, targets, cam
+    )
+    assert(fb_on[120u64 * FB_WIDTH_U64 + 160u64] == COL_WHITE)
+    assert(fb_on[110u64 * FB_WIDTH_U64 + 150u64] == COL_NAVI_BLUE)
+}
+
+

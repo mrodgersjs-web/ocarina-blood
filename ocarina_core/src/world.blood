@@ -1,0 +1,2652 @@
+namespace ocarina.core
+
+// Complete 21-Region Overworld Builder (Child & Adult), Lost Woods Directed Graph,
+// 6 Free N64 Great Fairy Fountains, Door of Time / Bidirectional Time Travel & Story Triggers
+// Zero Unsafe, zero top-level mutable globals, strictly zero heap allocations after GameState.new()
+
+pub fn WorldRuntime.default() -> WorldRuntime {
+    WorldRuntime {
+        min_x: -18.5f32,
+        max_x: 18.5f32,
+        min_z: -18.5f32,
+        max_z: 18.5f32,
+        lw_audio_hint_gain: 1.0f32,
+        loaded_state_sig: 0xFFFF_FFFFu32,
+        loaded_zone_id: 0xFFFFu16,
+        prev_zone_id: ZONE_KOKIRI_FOREST,
+        last_entrance_id: 0u16,
+        biggoron_trade_timer: 0u16,
+        guard_alert_frames: 0u16,
+        poe_guide_stage: 0u16,
+        loaded_era: 0xFFu8,
+        lw_room: 0u8,
+        loaded_lw_room: 0xFFu8,
+        portal_cooldown: 0u8,
+        castle_spotted_count: 0u8,
+        last_world_event_id: 0u8,
+        stalchild_spawn_active: false,
+        drawbridge_raised: false,
+        lake_drained: false,
+        gerudo_bridge_broken: false,
+        gerudo_jailed: false,
+        title_scene_loaded: false,
+    }
+}
+
+pub fn world_active_era(g: GameState) -> u8 {
+    let sidx = g.active_slot.to_u64()
+    if sidx < SRAM_SLOT_COUNT {
+        g.save.slots[sidx].era
+    } else {
+        ERA_CHILD
+    }
+}
+
+pub fn world_wallet_cap(upgrades_packed: u16) -> u16 {
+    let tier = (upgrades_packed >> 8u16) & 3u16
+    if tier >= 2u16 {
+        WALLET_GIANT_MAX
+    } else if tier == 1u16 {
+        WALLET_ADULT_MAX
+    } else {
+        WALLET_CHILD_MAX
+    }
+}
+
+pub fn world_add_rupees(mut g: GameState, delta: u16) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    let cap = world_wallet_cap(g.save.slots[sidx].upgrades_packed)
+    let cur = g.save.slots[sidx].rupees.to_u32() + delta.to_u32()
+    g.save.slots[sidx].rupees = if cur > cap.to_u32() { cap } else { cur.to_u16() }
+}
+
+pub fn world_mark_progress_dirty(mut g: GameState) {
+    g.save.bump_revision()
+    g.save.dirty = true
+}
+
+pub fn world_grant_bottle(mut g: GameState, bottle_bit: u8, item_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return false
+    }
+    if (g.save.slots[sidx].milestone_bits[6u64] & bottle_bit) != 0u8 {
+        return false
+    }
+    let b: u64 = 18u64
+    while b <= 21u64 {
+        if g.save.slots[sidx].inventory_slots[b] == ITEM_EMPTY {
+            g.save.slots[sidx].inventory_slots[b] = item_id
+            g.save.slots[sidx].milestone_bits[6u64] |= bottle_bit
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        b += 1u64
+    }
+    g.save.slots[sidx].milestone_bits[6u64] |= bottle_bit
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Evaluate any World Condition ID (0..=34) against current SaveSlot & era
+pub fn world_eval_cond(g: GameState, cond_id: u8) -> bool {
+    if cond_id == COND_ALWAYS {
+        return true
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return true
+    }
+    let era = g.save.slots[sidx].era
+    let night = g.save.slots[sidx].is_night != 0u8
+    let flags = g.save.slots[sidx].slot_flags
+    let meds = g.save.slots[sidx].medallions
+    let ow0 = g.save.slots[sidx].overworld_flags[0u64]
+    let ow1 = g.save.slots[sidx].overworld_flags[1u64]
+    let ow2 = g.save.slots[sidx].overworld_flags[2u64]
+    let ow3 = g.save.slots[sidx].overworld_flags[3u64]
+    let st0 = g.save.slots[sidx].story_flags[0u64]
+    let st1 = g.save.slots[sidx].story_flags[1u64]
+    let st2 = g.save.slots[sidx].story_flags[2u64]
+    let st3 = g.save.slots[sidx].story_flags[3u64]
+
+    match cond_id {
+        1u8 => !night
+        2u8 => night
+        3u8 => era == ERA_CHILD && night
+        4u8 => era == ERA_ADULT || !night
+        5u8 => era == ERA_CHILD && (st0 & ST0_MIDO_DEKU_GATE) == 0u8
+        6u8 => (st0 & ST0_MIDO_DEKU_GATE) != 0u8
+        7u8 => era == ERA_ADULT && (st0 & ST0_ADULT_MIDO_MOVED) == 0u8
+        8u8 => era == ERA_CHILD && (st1 & ST1_ZELDA_LETTER_LULLABY) != 0u8
+        9u8 => era == ERA_ADULT && (meds & MED_FOREST) != 0u8
+        10u8 => era == ERA_ADULT && (st1 & ST1_INGO_RACE2_LOCKED) != 0u8 && g.save.slots[sidx].epona_unlocked == 0u8
+        11u8 => !(era == ERA_ADULT && (st1 & ST1_INGO_RACE2_LOCKED) != 0u8 && g.save.slots[sidx].epona_unlocked == 0u8)
+        12u8 => (flags & SLOT_FLAG_DOOR_OF_TIME_OPEN) == 0u32
+        13u8 => (flags & SLOT_FLAG_DOOR_OF_TIME_OPEN) != 0u32
+        14u8 => (flags & SLOT_FLAG_RAINBOW_BRIDGE) != 0u32
+        15u8 => (flags & SLOT_FLAG_WELL_DRAINED) != 0u32
+        16u8 => era == ERA_CHILD && (st2 & ST2_DMT_GATE_OPEN) == 0u8
+        17u8 => era == ERA_ADULT || (st2 & ST2_DMT_GATE_OPEN) != 0u8
+        18u8 => (ow2 & OW2_DMT_DODONGO_BOULDER) == 0u8
+        19u8 => (ow2 & OW2_DMT_DODONGO_BOULDER) != 0u8
+        20u8 => (ow3 & OW3_ZORA_RIVER_BOULDER) == 0u8
+        21u8 => era == ERA_CHILD && (flags & SLOT_FLAG_KING_ZORA_MOVED) == 0u32
+        22u8 => (flags & SLOT_FLAG_KING_ZORA_MOVED) != 0u32 || era == ERA_ADULT
+        23u8 => era == ERA_ADULT && (flags & SLOT_FLAG_KING_ZORA_THAWED) == 0u32
+        24u8 => era == ERA_ADULT && (meds & MED_WATER) == 0u8
+        25u8 => era == ERA_CHILD || (meds & MED_WATER) != 0u8
+        26u8 => era == ERA_ADULT && (flags & SLOT_FLAG_GERUDO_BRIDGE_FIXED) == 0u32
+        27u8 => era == ERA_CHILD || (flags & SLOT_FLAG_GERUDO_BRIDGE_FIXED) != 0u32
+        28u8 => era == ERA_ADULT && (ow1 & OW1_GANON_FAIRY_PILLAR) == 0u8
+        29u8 => (ow0 & OW0_LW_GORON_BOULDER) == 0u8
+        30u8 => (g.save.slots[sidx].quest_misc & QUEST_GERUDO_CARD) != 0u8
+        31u8 => (st3 & ST3_JABU_FED_FISH) != 0u8
+        32u8 => g.save.slots[sidx].inventory_slots[9u64] == ITEM_HOOKSHOT
+            || g.save.slots[sidx].inventory_slots[9u64] == ITEM_LONGSHOT
+        33u8 => ((g.save.slots[sidx].upgrades_packed >> 6u16) & 3u16) >= 1u16
+        34u8 => era == ERA_ADULT || (g.save.slots[sidx].spiritual_stones & STONE_EMERALD) != 0u8
+        35u8 => (ow0 & OW0_LW_GORON_BOULDER) != 0u8
+        36u8 => (ow3 & OW3_ZORA_WATERFALL_PARTED) != 0u8 || (era == ERA_ADULT && player_active_boots(g) == 3u8)
+        _ => true
+    }
+}
+
+priv fn world_era_matches(era_mask: u8, era: u8) -> bool {
+    let bit = if era == ERA_ADULT { ERA_MASK_ADULT } else { ERA_MASK_CHILD }
+    (era_mask & bit) != 0u8
+}
+
+// Compact state signature dirty-cache (rebuilds active zone geometry ONLY when a world flag actually flips!)
+pub fn world_compute_state_sig(g: GameState) -> u32 {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return 0u32
+    }
+    let s: u32 = 0u32
+    if !ZoneId.from_u16(g.zone_id).is_dungeon() && g.save.slots[sidx].is_night != 0u8 { s |= 1u32 << 0u32 }
+    if g.save.slots[sidx].epona_unlocked != 0u8 { s |= 1u32 << 1u32 }
+    let sf = g.save.slots[sidx].slot_flags
+    if (sf & SLOT_FLAG_DOOR_OF_TIME_OPEN) != 0u32 { s |= 1u32 << 2u32 }
+    if (sf & SLOT_FLAG_WELL_DRAINED) != 0u32 { s |= 1u32 << 3u32 }
+    if (sf & SLOT_FLAG_GERUDO_BRIDGE_FIXED) != 0u32 { s |= 1u32 << 4u32 }
+    if (sf & SLOT_FLAG_KING_ZORA_MOVED) != 0u32 { s |= 1u32 << 5u32 }
+    if (sf & SLOT_FLAG_KING_ZORA_THAWED) != 0u32 { s |= 1u32 << 6u32 }
+    if (sf & SLOT_FLAG_RAINBOW_BRIDGE) != 0u32 { s |= 1u32 << 7u32 }
+    if (g.save.slots[sidx].medallions & MED_FOREST) != 0u8 { s |= 1u32 << 8u32 }
+    if (g.save.slots[sidx].medallions & MED_WATER) != 0u8 { s |= 1u32 << 9u32 }
+    if (g.save.slots[sidx].story_flags[0u64] & ST0_MIDO_DEKU_GATE) != 0u8 { s |= 1u32 << 10u32 }
+    if (g.save.slots[sidx].story_flags[0u64] & ST0_ADULT_MIDO_MOVED) != 0u8 { s |= 1u32 << 11u32 }
+    if (g.save.slots[sidx].story_flags[1u64] & ST1_ZELDA_LETTER_LULLABY) != 0u8 { s |= 1u32 << 12u32 }
+    if (g.save.slots[sidx].story_flags[1u64] & ST1_INGO_RACE2_LOCKED) != 0u8 { s |= 1u32 << 13u32 }
+    if (g.save.slots[sidx].story_flags[2u64] & ST2_DMT_GATE_OPEN) != 0u8 { s |= 1u32 << 14u32 }
+    if (g.save.slots[sidx].story_flags[3u64] & ST3_JABU_FED_FISH) != 0u8 { s |= 1u32 << 15u32 }
+    if (g.save.slots[sidx].overworld_flags[0u64] & OW0_LW_GORON_BOULDER) != 0u8 { s |= 1u32 << 16u32 }
+    if (g.save.slots[sidx].overworld_flags[1u64] & OW1_GANON_FAIRY_PILLAR) != 0u8 { s |= 1u32 << 17u32 }
+    if (g.save.slots[sidx].overworld_flags[2u64] & OW2_DMT_DODONGO_BOULDER) != 0u8 { s |= 1u32 << 18u32 }
+    if (g.save.slots[sidx].overworld_flags[3u64] & OW3_ZORA_RIVER_BOULDER) != 0u8 { s |= 1u32 << 19u32 }
+    if (g.save.slots[sidx].quest_misc & QUEST_GERUDO_CARD) != 0u8 { s |= 1u32 << 20u32 }
+    if (g.save.slots[sidx].overworld_flags[3u64] & OW3_ZORA_WATERFALL_PARTED) != 0u8 { s |= 1u32 << 21u32 }
+    if g.zone_id >= ZONE_DEKU_TREE && g.zone_id <= ZONE_GANONS_CASTLE {
+        s ^= dungeon_compute_state_sig(g)
+    }
+    s
+}
+
+// Zero-Alloc Clean-Room 3D Primitive Geometry Builders
+
+pub fn world_push_quad(
+    mut verts: Vec<MeshVert>,
+    mut tris: Vec<MeshTri>,
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    u_scale: f32,
+    v_scale: f32,
+    color: u32,
+    pattern: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+) {
+    if verts.len() + 4u64 > MAX_ZONE_VERTS || tris.len() + 2u64 > MAX_ZONE_TRIS {
+        return
+    }
+    let base = verts.len().to_u16()
+    verts.push(MeshVert { x: p0.x, y: p0.y, z: p0.z, u: 0.0f32, v: 0.0f32 })
+    verts.push(MeshVert { x: p1.x, y: p1.y, z: p1.z, u: u_scale, v: 0.0f32 })
+    verts.push(MeshVert { x: p2.x, y: p2.y, z: p2.z, u: u_scale, v: v_scale })
+    verts.push(MeshVert { x: p3.x, y: p3.y, z: p3.z, u: 0.0f32, v: v_scale })
+    tris.push(MeshTri {
+        base_rgba: color, i0: base, i1: base + 1u16, i2: base + 2u16,
+        flags: flags, pattern: pattern, alpha_mode: alpha_mode, pad: 0u16,
+    })
+    tris.push(MeshTri {
+        base_rgba: color, i0: base, i1: base + 2u16, i2: base + 3u16,
+        flags: flags, pattern: pattern, alpha_mode: alpha_mode, pad: 0u16,
+    })
+}
+
+pub fn world_push_box(
+    mut verts: Vec<MeshVert>,
+    mut tris: Vec<MeshTri>,
+    cx: f32,
+    by: f32,
+    cz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    color: u32,
+    pattern: SurfacePattern,
+) {
+    let x0 = cx - hx
+    let x1 = cx + hx
+    let y0 = by
+    let y1 = by + hy * 2.0f32
+    let z0 = cz - hz
+    let z1 = cz + hz
+    let sx = hx * 2.0f32
+    let sy = hy * 2.0f32
+    let sz = hz * 2.0f32
+    world_push_quad(mut verts, mut tris, Vec3.new(x0, y0, z1), Vec3.new(x1, y0, z1), Vec3.new(x1, y1, z1), Vec3.new(x0, y1, z1), sx, sy, color, pattern, 0u16, 0u8)
+    world_push_quad(mut verts, mut tris, Vec3.new(x1, y0, z0), Vec3.new(x0, y0, z0), Vec3.new(x0, y1, z0), Vec3.new(x1, y1, z0), sx, sy, color, pattern, 0u16, 0u8)
+    world_push_quad(mut verts, mut tris, Vec3.new(x1, y0, z1), Vec3.new(x1, y0, z0), Vec3.new(x1, y1, z0), Vec3.new(x1, y1, z1), sz, sy, color, pattern, 0u16, 0u8)
+    world_push_quad(mut verts, mut tris, Vec3.new(x0, y0, z0), Vec3.new(x0, y0, z1), Vec3.new(x0, y1, z1), Vec3.new(x0, y1, z0), sz, sy, color, pattern, 0u16, 0u8)
+    world_push_quad(mut verts, mut tris, Vec3.new(x0, y1, z1), Vec3.new(x1, y1, z1), Vec3.new(x1, y1, z0), Vec3.new(x0, y1, z0), sx, sz, color, pattern, 0u16, 0u8)
+}
+
+priv fn world_push_tree(mut verts: Vec<MeshVert>, mut tris: Vec<MeshTri>, tx: f32, by: f32, tz: f32, scale: f32, leaf_col: u32) {
+    let trunk_col = pack_rgba(128u32, 82u32, 46u32, 255u32)
+    world_push_box(mut verts, mut tris, tx, by, tz, 0.35f32 * scale, 1.3f32 * scale, 0.35f32 * scale, trunk_col, .WoodPlank)
+    if verts.len() + 5u64 > MAX_ZONE_VERTS || tris.len() + 4u64 > MAX_ZONE_TRIS {
+        return
+    }
+    let base_y = by + 2.2f32 * scale
+    let tip_y = by + 5.6f32 * scale
+    let r = 1.85f32 * scale
+    let b = verts.len().to_u16()
+    verts.push(MeshVert { x: tx - r, y: base_y, z: tz + r, u: 0.0f32, v: 0.0f32 })
+    verts.push(MeshVert { x: tx + r, y: base_y, z: tz + r, u: 2.0f32, v: 0.0f32 })
+    verts.push(MeshVert { x: tx + r, y: base_y, z: tz - r, u: 2.0f32, v: 2.0f32 })
+    verts.push(MeshVert { x: tx - r, y: base_y, z: tz - r, u: 0.0f32, v: 2.0f32 })
+    verts.push(MeshVert { x: tx, y: tip_y, z: tz, u: 1.0f32, v: 1.0f32 })
+    tris.push(MeshTri { base_rgba: leaf_col, i0: b + 0u16, i1: b + 1u16, i2: b + 4u16, flags: 0u16, pattern: .Grass, alpha_mode: 0u8, pad: 0u16 })
+    tris.push(MeshTri { base_rgba: leaf_col, i0: b + 1u16, i1: b + 2u16, i2: b + 4u16, flags: 0u16, pattern: .Grass, alpha_mode: 0u8, pad: 0u16 })
+    tris.push(MeshTri { base_rgba: leaf_col, i0: b + 2u16, i1: b + 3u16, i2: b + 4u16, flags: 0u16, pattern: .Grass, alpha_mode: 0u8, pad: 0u16 })
+    tris.push(MeshTri { base_rgba: leaf_col, i0: b + 3u16, i1: b + 0u16, i2: b + 4u16, flags: 0u16, pattern: .Grass, alpha_mode: 0u8, pad: 0u16 })
+}
+
+priv fn world_push_struct_shape(mut g: GameState, s: ZoneStructSpec) {
+    let cx = s.cx_dm.to_f32() * 0.1f32
+    let by = s.by_dm.to_f32() * 0.1f32
+    let cz = s.cz_dm.to_f32() * 0.1f32
+    let hx = s.hx_dm.to_f32() * 0.1f32
+    let hy = s.hy_dm.to_f32() * 0.1f32
+    let hz = s.hz_dm.to_f32() * 0.1f32
+    let pat = pattern_from_u8(s.pat)
+
+    if s.shape_kind == SHAPE_TREE {
+        let sc = std.f32.clamp(hx, 0.7f32, 1.5f32)
+        world_push_tree(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, sc, s.rgba)
+        if g.trees.len() < MAX_TREES {
+            g.trees.push(RuntimeTree { x: cx, z: cz, radius: 0.48f32 * sc, flag_bit: 0u16, drop_kind: s.drop_kind, shaken: false })
+        }
+        return
+    } else if s.shape_kind == SHAPE_HUT {
+        let roof = pack_rgba(180u32, 86u32, 46u32, 255u32)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy * 0.72f32, hz, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.44f32, cz, hx * 1.12f32, hy * 0.18f32, hz * 1.12f32, roof, .Brick)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.80f32, cz, hx * 0.72f32, hy * 0.18f32, hz * 0.72f32, roof, .Brick)
+    } else if s.shape_kind == SHAPE_ARCH {
+        let pw = std.f32.max(0.55f32, hx * 0.18f32)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx - hx + pw, by, cz, pw, hy * 0.85f32, hz, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx + hx - pw, by, cz, pw, hy * 0.85f32, hz, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.65f32, cz, hx, hy * 0.22f32, hz * 1.1f32, COL_GOLD, .Solid)
+    } else if s.shape_kind == SHAPE_WATERFALL {
+        world_push_quad(
+            mut g.raster.zone_verts, mut g.raster.zone_tris,
+            Vec3.new(cx - hx, by, cz + hz), Vec3.new(cx + hx, by, cz + hz),
+            Vec3.new(cx + hx, by + hy * 2.0f32, cz - hz), Vec3.new(cx - hx, by + hy * 2.0f32, cz - hz),
+            4.0f32, 6.0f32, s.rgba, .WaterAnim, 1u16, 0u8
+        )
+    } else if s.shape_kind == SHAPE_WINDMILL {
+        let roof = pack_rgba(176u32, 74u32, 52u32, 255u32)
+        let sail = pack_rgba(232u32, 224u32, 200u32, 255u32)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy * 0.80f32, hz, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.60f32, cz, hx * 1.15f32, hy * 0.22f32, hz * 1.15f32, roof, .Brick)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.25f32, cz + hz + 0.35f32, hx * 1.55f32, 0.25f32, 0.15f32, sail, .WoodPlank)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 0.85f32, cz + hz + 0.35f32, 0.25f32, hy * 0.65f32, 0.15f32, sail, .WoodPlank)
+    } else if s.shape_kind == SHAPE_COLOSSUS {
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy * 0.55f32, hz * 0.85f32, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.10f32, cz, hx * 0.65f32, hy * 0.45f32, hz * 0.55f32, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx + hx * 0.9f32, by + hy * 0.65f32, cz - hz * 0.45f32, hx * 0.5f32, 0.45f32, hz * 0.22f32, COL_GOLD, .Solid)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx + hx * 0.9f32, by + hy * 0.65f32, cz + hz * 0.45f32, hx * 0.5f32, 0.45f32, hz * 0.22f32, COL_GOLD, .Solid)
+    } else if s.shape_kind == SHAPE_CASTLE_SPIRE {
+        let lava_ring = pack_rgba(235u32, 74u32, 28u32, 255u32)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + 2.0f32, cz, hx * 0.72f32, hy * 0.85f32, hz * 0.72f32, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.75f32, cz, hx * 0.38f32, hy * 0.45f32, hz * 0.38f32, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + 1.2f32, cz, hx * 1.05f32, 0.45f32, hz * 1.05f32, lava_ring, .LavaAnim)
+    } else if s.shape_kind == SHAPE_TENT {
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy * 0.55f32, hz, s.rgba, .Solid)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 1.1f32, cz, hx * 0.65f32, hy * 0.35f32, hz * 0.85f32, pack_rgba(196u32, 162u32, 114u32, 255u32), .Solid)
+    } else if s.shape_kind == SHAPE_ALTAR {
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy, hz, s.rgba, pat)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by + hy * 2.0f32, cz, hx * 0.65f32, 0.14f32, hz * 0.65f32, COL_GOLD, .Solid)
+    } else {
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx, by, cz, hx, hy, hz, s.rgba, pat)
+    }
+
+    if s.solid != 0u8 && g.colliders.len() < MAX_COLLIDERS {
+        g.colliders.push(Aabb {
+            min: Vec3.new(cx - hx, by, cz - hz),
+            max: Vec3.new(cx + hx, by + hy * 2.0f32, cz + hz),
+        })
+    }
+}
+
+priv fn world_push_slab_quad(mut g: GameState, sl: RuntimeSlab, rgba: u32, pat: SurfacePattern) {
+    let y00 = sl.y0
+    let y10 = sl.y0 + (sl.max_x - sl.min_x) * sl.slope_x
+    let y11 = sl.y0 + (sl.max_x - sl.min_x) * sl.slope_x + (sl.max_z - sl.min_z) * sl.slope_z
+    let y01 = sl.y0 + (sl.max_z - sl.min_z) * sl.slope_z
+    let us = std.f32.max(1.0f32, (sl.max_x - sl.min_x) * 0.5f32)
+    let vs = std.f32.max(1.0f32, (sl.max_z - sl.min_z) * 0.5f32)
+    world_push_quad(
+        mut g.raster.zone_verts, mut g.raster.zone_tris,
+        Vec3.new(sl.min_x, y01, sl.max_z), Vec3.new(sl.max_x, y11, sl.max_z),
+        Vec3.new(sl.max_x, y10, sl.min_z), Vec3.new(sl.min_x, y00, sl.min_z),
+        us, vs, rgba, pat, 0u16, 0u8
+    )
+}
+
+// Coarse Frustum Culling Buckets (up to 16 ZoneChunks bounding batches of zone_tris)
+pub fn world_build_zone_chunks(mut g: GameState) {
+    g.zone_chunks.clear()
+    let t_count = g.raster.zone_tris.len()
+    let v_count = g.raster.zone_verts.len()
+    if t_count == 0u64 || v_count == 0u64 {
+        return
+    }
+    let chunk_size = (t_count + MAX_ZONE_CHUNKS - 1u64) / MAX_ZONE_CHUNKS
+    let step = if chunk_size < 24u64 { 24u64 } else { chunk_size }
+    let start: u64 = 0u64
+    while start < t_count && g.zone_chunks.len() < MAX_ZONE_CHUNKS {
+        let end = if start + step < t_count { start + step } else { t_count }
+        let min_x: f32 = 1.0e9f32
+        let min_y: f32 = 1.0e9f32
+        let min_z: f32 = 1.0e9f32
+        let max_x: f32 = -1.0e9f32
+        let max_y: f32 = -1.0e9f32
+        let max_z: f32 = -1.0e9f32
+        let ti = start
+        while ti < end {
+            let tri = g.raster.zone_tris[ti]
+            let ids = [tri.i0.to_u64(), tri.i1.to_u64(), tri.i2.to_u64()]
+            let k: u64 = 0u64
+            while k < 3u64 {
+                if ids[k] < v_count {
+                    let v = g.raster.zone_verts[ids[k]]
+                    min_x = std.f32.min(min_x, v.x)
+                    min_y = std.f32.min(min_y, v.y)
+                    min_z = std.f32.min(min_z, v.z)
+                    max_x = std.f32.max(max_x, v.x)
+                    max_y = std.f32.max(max_y, v.y)
+                    max_z = std.f32.max(max_z, v.z)
+                }
+                k += 1u64
+            }
+            ti += 1u64
+        }
+        let cx = (min_x + max_x) * 0.5f32
+        let cy = (min_y + max_y) * 0.5f32
+        let cz = (min_z + max_z) * 0.5f32
+        let rx = (max_x - min_x) * 0.5f32
+        let ry = (max_y - min_y) * 0.5f32
+        let rz = (max_z - min_z) * 0.5f32
+        let rad = std.f32.sqrt(rx * rx + ry * ry + rz * rz) + 0.5f32
+        g.zone_chunks.push(ZoneChunk {
+            sphere: FrustumSphere { cx: cx, cy: cy, cz: cz, r: rad },
+            tri_start: start.to_u16(),
+            tri_count: (end - start).to_u16(),
+        })
+        start = end
+    }
+}
+
+pub fn world_clear_all_pools(mut g: GameState) {
+    g.raster.zone_verts.clear()
+    g.raster.zone_tris.clear()
+    g.colliders.clear()
+    g.targets.clear()
+    g.zone_chunks.clear()
+    g.slabs.clear()
+    g.waters.clear()
+    g.climbs.clear()
+    g.push_blocks.clear()
+    g.lift_props.clear()
+    g.jump_barriers.clear()
+    g.trees.clear()
+    g.portals.clear()
+    g.world_objs.clear()
+    g.dungeon_doors.clear()
+    g.dungeon_chests.clear()
+    g.dungeon_switches.clear()
+    g.enemies.clear()
+    g.projectiles.clear()
+    g.boss = BossState.empty()
+    g.active_boss_hp = 0u32
+    g.ocarina.scarecrow_summoned = false
+}
+
+// Exact O1 Kokiri Forest Courtyard Builder (100% bit-exact for Title/FileSelect & O1 37/37 regression preservation!)
+priv fn world_build_kokiri_courtyard(mut g: GameState, era: u8, for_title: bool) {
+    let grass_col = if era == ERA_ADULT && !for_title {
+        pack_rgba(62u32, 128u32, 58u32, 255u32)
+    } else {
+        pack_rgba(78u32, 164u32, 68u32, 255u32)
+    }
+    let stone_col = pack_rgba(176u32, 174u32, 166u32, 255u32)
+    let temple_col = pack_rgba(202u32, 198u32, 186u32, 255u32)
+    let water_col = pack_rgba(52u32, 148u32, 218u32, 255u32)
+    let wood_col = pack_rgba(164u32, 110u32, 64u32, 255u32)
+    let brick_col = pack_rgba(154u32, 142u32, 130u32, 255u32)
+    let leaf_col = pack_rgba(52u32, 152u32, 66u32, 255u32)
+
+    g.world.min_x = -19.5f32
+    g.world.max_x = 19.5f32
+    g.world.min_z = -19.5f32
+    g.world.max_z = 19.5f32
+
+    // Base walkable ground slab covering entire Kokiri Forest
+    g.slabs.push(RuntimeSlab {
+        min_x: -20.0f32, max_x: 20.0f32, min_z: -20.0f32, max_z: 20.0f32,
+        y0: 0.0f32, slope_x: 0.0f32, slope_z: 0.0f32,
+        surface_flags: SURF_NORMAL, active: true, pad: 0u16,
+    })
+
+    // 1. Subdivided 4m Grass Courtyard Floor (-20..+20 m) — exact O1 layout
+    let gx: i32 = -5i32
+    while gx < 5i32 {
+        let gz: i32 = -5i32
+        while gz < 5i32 {
+            let x0 = (gx * 4i32).to_f32()
+            let x1 = x0 + 4.0f32
+            let z0 = (gz * 4i32).to_f32()
+            let z1 = z0 + 4.0f32
+            let is_plaza = gx >= -2i32 && gx <= 1i32 && gz >= -3i32 && gz <= 1i32
+            let col = if is_plaza { stone_col } else { grass_col }
+            let pat = if is_plaza { SurfacePattern.StoneTile } else { SurfacePattern.Grass }
+            world_push_quad(
+                mut g.raster.zone_verts, mut g.raster.zone_tris,
+                Vec3.new(x0, 0.0f32, z1), Vec3.new(x1, 0.0f32, z1),
+                Vec3.new(x1, 0.0f32, z0), Vec3.new(x0, 0.0f32, z0),
+                4.0f32, 4.0f32, col, pat, 0u16, 0u8
+            )
+            gz += 1i32
+        }
+        gx += 1i32
+    }
+
+    // 2. North Sanctuary Steps & Columns (leaves open N sky above y=5.5m for O1 sun/moon!)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 0.0f32, -10.5f32, 4.5f32, 0.25f32, 2.5f32, temple_col, .CheckerTemple)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, -3.4f32, 0.5f32, -11.5f32, 0.55f32, 2.4f32, 0.55f32, temple_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 3.4f32, 0.5f32, -11.5f32, 0.55f32, 2.4f32, 0.55f32, temple_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 5.1f32, -11.5f32, 4.4f32, 0.45f32, 0.75f32, COL_GOLD, .Solid)
+
+    // 3. West Link's House Hut & East Stream + Bridge
+    let roof_col = pack_rgba(184u32, 92u32, 48u32, 255u32)
+    let shallow_water = pack_rgba(44u32, 194u32, 204u32, 255u32)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, -10.0f32, 0.0f32, -4.0f32, 2.4f32, 1.5f32, 2.2f32, wood_col, .WoodPlank)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, -10.0f32, 3.0f32, -4.0f32, 2.75f32, 0.35f32, 2.55f32, roof_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, -10.0f32, 3.7f32, -4.0f32, 1.75f32, 0.35f32, 1.65f32, roof_col, .Brick)
+    world_push_quad(
+        mut g.raster.zone_verts, mut g.raster.zone_tris,
+        Vec3.new(7.8f32, 0.04f32, 4.6f32), Vec3.new(14.2f32, 0.04f32, 4.6f32),
+        Vec3.new(14.2f32, 0.04f32, -8.6f32), Vec3.new(7.8f32, 0.04f32, -8.6f32),
+        6.4f32, 13.2f32, shallow_water, .WaterAnim, 1u16, 1u8
+    )
+    world_push_quad(
+        mut g.raster.zone_verts, mut g.raster.zone_tris,
+        Vec3.new(9.0f32, 0.07f32, 3.6f32), Vec3.new(13.0f32, 0.07f32, 3.6f32),
+        Vec3.new(13.0f32, 0.07f32, -7.6f32), Vec3.new(9.0f32, 0.07f32, -7.6f32),
+        4.0f32, 11.2f32, water_col, .WaterAnim, 1u16, 1u8
+    )
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 11.0f32, 0.08f32, -2.0f32, 3.4f32, 0.14f32, 1.15f32, wood_col, .WoodPlank)
+
+    // 4. Perimeter Stone Walls & 6 Trees (exact O1 positions; leave gaps only via portals at perimeter edges)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 0.0f32, -18.5f32, 18.0f32, 1.4f32, 0.6f32, brick_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 0.0f32, 18.5f32, 18.0f32, 1.4f32, 0.6f32, brick_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, -18.5f32, 0.0f32, 0.0f32, 0.6f32, 1.4f32, 18.0f32, brick_col, .Brick)
+    world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 18.5f32, 0.0f32, 0.0f32, 0.6f32, 1.4f32, 18.0f32, brick_col, .Brick)
+
+    let tree_x = [-11.0f32, 11.5f32, -13.5f32, 14.0f32, -6.5f32, 7.5f32]
+    let tree_z = [-13.0f32, -13.5f32, 6.5f32, 8.0f32, 13.0f32, 12.5f32]
+    let tree_s = [1.15f32, 1.25f32, 1.05f32, 1.10f32, 0.95f32, 1.00f32]
+    let ti: u64 = 0u64
+    while ti < 6u64 {
+        world_push_tree(mut g.raster.zone_verts, mut g.raster.zone_tris, tree_x[ti], 0.0f32, tree_z[ti], tree_s[ti], leaf_col)
+        if !for_title && g.trees.len() < MAX_TREES {
+            g.trees.push(RuntimeTree { x: tree_x[ti], z: tree_z[ti], radius: 0.48f32 * tree_s[ti], flag_bit: ti.to_u16(), drop_kind: 1u8, shaken: false })
+        }
+        ti += 1u64
+    }
+
+    // 5. AABB Colliders (exact O1 7 colliders)
+    g.colliders.push(Aabb { min: Vec3.new(-19.5f32, -1.0f32, -19.5f32), max: Vec3.new(19.5f32, 4.0f32, -17.8f32) })
+    g.colliders.push(Aabb { min: Vec3.new(-19.5f32, -1.0f32, 17.8f32), max: Vec3.new(19.5f32, 4.0f32, 19.5f32) })
+    g.colliders.push(Aabb { min: Vec3.new(-19.5f32, -1.0f32, -19.5f32), max: Vec3.new(-17.8f32, 4.0f32, 19.5f32) })
+    g.colliders.push(Aabb { min: Vec3.new(17.8f32, -1.0f32, -19.5f32), max: Vec3.new(19.5f32, 4.0f32, 19.5f32) })
+    g.colliders.push(Aabb { min: Vec3.new(-12.5f32, 0.0f32, -6.3f32), max: Vec3.new(-7.5f32, 4.0f32, -1.7f32) })
+    g.colliders.push(Aabb { min: Vec3.new(-4.0f32, 0.0f32, -12.1f32), max: Vec3.new(-2.8f32, 5.5f32, -10.9f32) })
+    g.colliders.push(Aabb { min: Vec3.new(2.8f32, 0.0f32, -12.1f32), max: Vec3.new(4.0f32, 5.5f32, -10.9f32) })
+
+    // 6. Exact 3 Canonical N64 Navi Anchors (Blue=2, Yellow=3, Green=4)
+    g.targets.push(TargetProp {
+        pos: Vec3.new(-4.5f32, 0.0f32, -5.0f32), radius: 0.55f32, height: 1.55f32,
+        color: pack_rgba(168u32, 122u32, 68u32, 255u32), kind: 0u16, hp: 0u16, max_hp: 0u16, navi: .Blue, active: true,
+    })
+    g.targets.push(TargetProp {
+        pos: Vec3.new(5.0f32, 0.0f32, -6.5f32), radius: 0.65f32, height: 1.75f32,
+        color: pack_rgba(204u32, 54u32, 62u32, 255u32), kind: 1u16, hp: 4u16, max_hp: 4u16, navi: .Yellow, active: true,
+    })
+    g.targets.push(TargetProp {
+        pos: Vec3.new(0.0f32, 0.5f32, -10.0f32), radius: 0.60f32, height: 1.50f32,
+        color: pack_rgba(104u32, 194u32, 156u32, 255u32), kind: 2u16, hp: 0u16, max_hp: 0u16, navi: .Green, active: true,
+    })
+    if !for_title {
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(-4.5f32, 0.0f32, -5.0f32), radius: 0.8f32, facing_yaw: 0.0f32, obj_id: 100u16, param: 0u16, action: .Speak, obj_kind: OBJ_SIGN_NPC, target_idx: 0u8, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(5.0f32, 0.0f32, -6.5f32), radius: 0.8f32, facing_yaw: 0.0f32, obj_id: 101u16, param: 0u16, action: .Attack, obj_kind: OBJ_ENEMY_TARGET, target_idx: 1u8, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.5f32, -10.0f32), radius: 0.8f32, facing_yaw: 0.0f32, obj_id: 102u16, param: 0u16, action: .Check, obj_kind: OBJ_GOSSIP_STONE, target_idx: 2u8, active: true })
+    }
+}
+
+// 10-Room Lost Woods Procedural Clearing Builder (Pitch-Black Valid Tunnels vs Sunlit Mist Wrong Tunnels)
+priv fn world_build_lost_woods_room(mut g: GameState, room: u8, era: u8) {
+    let ridx = if room < 10u8 { room.to_u64() } else { 0u64 }
+    let spec = LW_GRAPH[ridx]
+    let meta = ZONE_META[1u64]
+    let floor_col = if era == ERA_ADULT { meta.alt_floor_rgba } else { meta.floor_rgba }
+    let wall_col = pack_rgba(68u32, 52u32, 34u32, 255u32)
+    let dark_tunnel = pack_rgba(8u32, 10u32, 14u32, 255u32)
+    let mist_backing = pack_rgba(116u32, 168u32, 128u32, 255u32)
+    let mist_haze = pack_rgba(168u32, 212u32, 174u32, 255u32)
+
+    g.world.min_x = -13.5f32
+    g.world.max_x = 13.5f32
+    g.world.min_z = -13.5f32
+    g.world.max_z = 13.5f32
+
+    g.slabs.push(RuntimeSlab {
+        min_x: -14.0f32, max_x: 14.0f32, min_z: -14.0f32, max_z: 14.0f32,
+        y0: 0.0f32, slope_x: 0.0f32, slope_z: 0.0f32,
+        surface_flags: SURF_NORMAL, active: true, pad: 0u16,
+    })
+
+    // 4x4 floor grid (-14..+14m)
+    let gx: i32 = 0i32
+    while gx < 4i32 {
+        let gz: i32 = 0i32
+        while gz < 4i32 {
+            let x0 = -14.0f32 + gx.to_f32() * 7.0f32
+            let x1 = x0 + 7.0f32
+            let z0 = -14.0f32 + gz.to_f32() * 7.0f32
+            let z1 = z0 + 7.0f32
+            world_push_quad(
+                mut g.raster.zone_verts, mut g.raster.zone_tris,
+                Vec3.new(x0, 0.0f32, z1), Vec3.new(x1, 0.0f32, z1),
+                Vec3.new(x1, 0.0f32, z0), Vec3.new(x0, 0.0f32, z0),
+                3.5f32, 3.5f32, floor_col, .Grass, 0u16, 0u8
+            )
+            gz += 1i32
+        }
+        gx += 1i32
+    }
+
+    // 4 Corner Woods Pillars + Trees
+    let cx_arr = [-11.5f32, 11.5f32, -11.5f32, 11.5f32]
+    let cz_arr = [-11.5f32, -11.5f32, 11.5f32, 11.5f32]
+    let c: u64 = 0u64
+    while c < 4u64 {
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx_arr[c], 0.0f32, cz_arr[c], 2.5f32, 3.2f32, 2.5f32, wall_col, .WoodPlank)
+        if g.colliders.len() < MAX_COLLIDERS {
+            g.colliders.push(Aabb { min: Vec3.new(cx_arr[c] - 2.5f32, 0.0f32, cz_arr[c] - 2.5f32), max: Vec3.new(cx_arr[c] + 2.5f32, 6.4f32, cz_arr[c] + 2.5f32) })
+        }
+        c += 1u64
+    }
+
+    // 4 Directional Log Tunnels: 0=Left (-X), 1=Straight (-Z), 2=Right (+X), 3=Back (+Z)
+    let dsts = [spec.left_dst, spec.straight_dst, spec.right_dst, spec.back_dst]
+    let d: u8 = 0u8
+    while d < 4u8 {
+        let dst = dsts[d.to_u64()]
+        let is_reset = dst == LW_DST_RESET
+        let tx = if d == 0u8 { -12.6f32 } else if d == 2u8 { 12.6f32 } else { 0.0f32 }
+        let tz = if d == 1u8 { -12.6f32 } else if d == 3u8 { 12.6f32 } else { 0.0f32 }
+        // Log lintel arch frame
+        if d == 0u8 || d == 2u8 {
+            world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, tx, 3.6f32, tz, 1.2f32, 0.55f32, 3.2f32, wall_col, .WoodPlank)
+            if is_reset {
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(tx, 0.0f32, tz - 2.6f32), Vec3.new(tx, 0.0f32, tz + 2.6f32), Vec3.new(tx, 3.6f32, tz + 2.6f32), Vec3.new(tx, 3.6f32, tz - 2.6f32), 2.0f32, 2.0f32, mist_backing, .Solid, 3u16, 0u8)
+                let hx = if d == 0u8 { tx + 0.35f32 } else { tx - 0.35f32 }
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(hx, 0.0f32, tz - 2.6f32), Vec3.new(hx, 0.0f32, tz + 2.6f32), Vec3.new(hx, 3.6f32, tz + 2.6f32), Vec3.new(hx, 3.6f32, tz - 2.6f32), 2.0f32, 2.0f32, mist_haze, .Solid, 3u16, 1u8)
+            } else {
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(tx, 0.0f32, tz - 2.6f32), Vec3.new(tx, 0.0f32, tz + 2.6f32), Vec3.new(tx, 3.6f32, tz + 2.6f32), Vec3.new(tx, 3.6f32, tz - 2.6f32), 1.0f32, 1.0f32, dark_tunnel, .Solid, 3u16, 0u8)
+            }
+            if g.portals.len() < MAX_PORTALS {
+                let pflags = PFLAG_LW_TUNNEL | (if is_reset { PFLAG_LW_RESET } else { 0u8 })
+                let pmin_x = if d == 0u8 { -14.0f32 } else { 11.2f32 }
+                let pmax_x = if d == 0u8 { -11.2f32 } else { 14.0f32 }
+                g.portals.push(RuntimePortal {
+                    min_x: pmin_x, max_x: pmax_x, min_z: -2.8f32, max_z: 2.8f32, min_y: -1.0f32, max_y: 4.0f32,
+                    dst_zone: d, dst_entrance: dst, gate_cond: COND_ALWAYS, flags: pflags,
+                })
+            }
+        } else {
+            world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, tx, 3.6f32, tz, 3.2f32, 0.55f32, 1.2f32, wall_col, .WoodPlank)
+            if is_reset {
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(tx - 2.6f32, 0.0f32, tz), Vec3.new(tx + 2.6f32, 0.0f32, tz), Vec3.new(tx + 2.6f32, 3.6f32, tz), Vec3.new(tx - 2.6f32, 3.6f32, tz), 2.0f32, 2.0f32, mist_backing, .Solid, 3u16, 0u8)
+                let hz = if d == 1u8 { tz + 0.35f32 } else { tz - 0.35f32 }
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(tx - 2.6f32, 0.0f32, hz), Vec3.new(tx + 2.6f32, 0.0f32, hz), Vec3.new(tx + 2.6f32, 3.6f32, hz), Vec3.new(tx - 2.6f32, 3.6f32, hz), 2.0f32, 2.0f32, mist_haze, .Solid, 3u16, 1u8)
+            } else {
+                world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(tx - 2.6f32, 0.0f32, tz), Vec3.new(tx + 2.6f32, 0.0f32, tz), Vec3.new(tx + 2.6f32, 3.6f32, tz), Vec3.new(tx - 2.6f32, 3.6f32, tz), 1.0f32, 1.0f32, dark_tunnel, .Solid, 3u16, 0u8)
+            }
+            if g.portals.len() < MAX_PORTALS {
+                let pflags = PFLAG_LW_TUNNEL | (if is_reset { PFLAG_LW_RESET } else { 0u8 })
+                let pmin_z = if d == 1u8 { -14.0f32 } else { 11.2f32 }
+                let pmax_z = if d == 1u8 { -11.2f32 } else { 14.0f32 }
+                let gcond = if d == 1u8 { spec.gate_cond } else { COND_ALWAYS }
+                g.portals.push(RuntimePortal {
+                    min_x: -2.8f32, max_x: 2.8f32, min_z: pmin_z, max_z: pmax_z, min_y: -1.0f32, max_y: 4.0f32,
+                    dst_zone: d, dst_entrance: dst, gate_cond: gcond, flags: pflags,
+                })
+            }
+        }
+        d += 1u8
+    }
+
+    // Room-specific Lost Woods special landmarks & interactables
+    if room == 1u8 {
+        // LW_1 Slingshot Target (Child Slingshot -> OW0_LW_SLINGSHOT_TARGET)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 1.4f32, -6.2f32, 0.7f32, 0.7f32, 0.25f32, pack_rgba(196u32, 152u32, 68u32, 255u32), .WoodPlank)
+        g.targets.push(TargetProp { pos: Vec3.new(0.0f32, 0.0f32, -5.5f32), radius: 0.7f32, height: 2.0f32, color: pack_rgba(218u32, 174u32, 72u32, 255u32), kind: 2u16, hp: 0u16, max_hp: 0u16, navi: .Green, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.0f32, -5.5f32), radius: 1.2f32, facing_yaw: 0.0f32, obj_id: 95u16, param: 0u16, action: .Check, obj_kind: OBJ_STORY_TRIGGER, target_idx: 0u8, active: true })
+    } else if room == 2u8 && world_eval_cond(g, COND_LW_GORON_BOULDER_INTACT) {
+        // LW_2 Goron City Shortcut Boulder (blocks Straight tunnel until OW0_LW_GORON_BOULDER cleared!)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 0.0f32, -10.3f32, 2.5f32, 1.6f32, 0.85f32, pack_rgba(148u32, 100u32, 72u32, 255u32), .Brick)
+        if g.colliders.len() < MAX_COLLIDERS {
+            g.colliders.push(Aabb { min: Vec3.new(-2.6f32, 0.0f32, -11.2f32), max: Vec3.new(2.6f32, 3.2f32, -9.4f32) })
+        }
+        g.targets.push(TargetProp { pos: Vec3.new(0.0f32, 0.0f32, -8.8f32), radius: 0.8f32, height: 1.6f32, color: pack_rgba(164u32, 114u32, 82u32, 255u32), kind: 2u16, hp: 0u16, max_hp: 0u16, navi: .Green, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.0f32, -8.8f32), radius: 1.4f32, facing_yaw: 0.0f32, obj_id: 94u16, param: 0u16, action: .Check, obj_kind: OBJ_STORY_TRIGGER, target_idx: 0u8, active: true })
+    } else if room == 3u8 {
+        // Zora's River deep diving pond (R-L-R)
+        g.waters.push(RuntimeWater {
+            min_x: -4.0f32, max_x: 4.0f32, min_z: -4.0f32, max_z: 4.0f32,
+            surface_y: 0.0f32, floor_y: -6.0f32, current_vx: 0.0f32, current_vz: 0.0f32,
+            kind: VOL_WATER, dst_zone: 13u8, active: true, pad: 0u8,
+        })
+        world_push_quad(mut g.raster.zone_verts, mut g.raster.zone_tris, Vec3.new(-4.0f32, 0.04f32, 4.0f32), Vec3.new(4.0f32, 0.04f32, 4.0f32), Vec3.new(4.0f32, 0.04f32, -4.0f32), Vec3.new(-4.0f32, 0.04f32, -4.0f32), 4.0f32, 4.0f32, pack_rgba(52u32, 152u32, 224u32, 255u32), .WaterAnim, 1u16, 0u8)
+        if g.portals.len() < MAX_PORTALS {
+            g.portals.push(RuntimePortal {
+                min_x: -2.5f32, max_x: 2.5f32, min_z: -2.5f32, max_z: 2.5f32, min_y: -6.5f32, max_y: -3.2f32,
+                dst_zone: 13u8, dst_entrance: 2u8, gate_cond: COND_SILVER_SCALE_REQUIRED, flags: PFLAG_REQUIRES_DIVE,
+            })
+        }
+    } else if room == 4u8 && world_eval_cond(g, COND_MIDO_BLOCK_WOODS) {
+        // Adult Mido blocking Straight tunnel until Saria's Song played!
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 0.0f32, 0.0f32, -9.8f32, 2.2f32, 1.5f32, 0.8f32, pack_rgba(72u32, 156u32, 68u32, 255u32), .Solid)
+        if g.colliders.len() < MAX_COLLIDERS {
+            g.colliders.push(Aabb { min: Vec3.new(-2.4f32, 0.0f32, -10.8f32), max: Vec3.new(2.4f32, 3.0f32, -8.8f32) })
+        }
+        g.targets.push(TargetProp { pos: Vec3.new(0.0f32, 0.0f32, -8.2f32), radius: 0.6f32, height: 1.5f32, color: pack_rgba(72u32, 178u32, 72u32, 255u32), kind: 0u16, hp: 0u16, max_hp: 0u16, navi: .Blue, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.0f32, -8.2f32), radius: 1.0f32, facing_yaw: 0.0f32, obj_id: 90u16, param: 0u16, action: .Speak, obj_kind: OBJ_STORY_TRIGGER, target_idx: 0u8, active: true })
+    } else if room == 7u8 {
+        // Forest Stage + Soft Soil #2 (obj_id 91 = Soft Soil #2; obj_id 96 = Forest Stage Mask Reward -> OW0_LW_FOREST_STAGE)
+        g.targets.push(TargetProp { pos: Vec3.new(0.0f32, 0.0f32, -3.5f32), radius: 0.8f32, height: 1.0f32, color: pack_rgba(124u32, 92u32, 62u32, 255u32), kind: 2u16, hp: 0u16, max_hp: 0u16, navi: .Green, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.0f32, -3.5f32), radius: 1.2f32, facing_yaw: 0.0f32, obj_id: 91u16, param: 2u16, action: .Check, obj_kind: OBJ_SOFT_SOIL, target_idx: 0u8, active: true })
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, 4.0f32, 0.0f32, -3.5f32, 1.4f32, 0.35f32, 1.4f32, pack_rgba(136u32, 98u32, 58u32, 255u32), .WoodPlank)
+        g.targets.push(TargetProp { pos: Vec3.new(4.0f32, 0.0f32, -3.5f32), radius: 0.8f32, height: 1.5f32, color: pack_rgba(196u32, 146u32, 72u32, 255u32), kind: 0u16, hp: 0u16, max_hp: 0u16, navi: .Blue, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(4.0f32, 0.0f32, -3.5f32), radius: 1.4f32, facing_yaw: 0.0f32, obj_id: 96u16, param: 0u16, action: .Check, obj_kind: OBJ_STORY_TRIGGER, target_idx: 1u8, active: true })
+    } else if room == 8u8 {
+        // Single Skull Kid stump (L)
+        g.targets.push(TargetProp { pos: Vec3.new(0.0f32, 0.0f32, -2.5f32), radius: 0.65f32, height: 1.4f32, color: pack_rgba(176u32, 108u32, 48u32, 255u32), kind: 0u16, hp: 0u16, max_hp: 0u16, navi: .Blue, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(0.0f32, 0.0f32, -2.5f32), radius: 1.0f32, facing_yaw: 0.0f32, obj_id: 92u16, param: 0u16, action: .Speak, obj_kind: OBJ_STORY_TRIGGER, target_idx: 0u8, active: true })
+    } else if room == 9u8 {
+        // Twin Skull Kids + Soft Soil #1 (L-L)
+        g.targets.push(TargetProp { pos: Vec3.new(-3.0f32, 0.0f32, -2.5f32), radius: 0.65f32, height: 1.4f32, color: pack_rgba(182u32, 114u32, 52u32, 255u32), kind: 0u16, hp: 0u16, max_hp: 0u16, navi: .Blue, active: true })
+        g.world_objs.push(RuntimeWorldObj { pos: Vec3.new(-3.0f32, 0.0f32, -2.5f32), radius: 1.0f32, facing_yaw: 0.0f32, obj_id: 93u16, param: 1u16, action: .Speak, obj_kind: OBJ_SOFT_SOIL, target_idx: 0u8, active: true })
+    }
+}
+
+// Single-Pass Data-Driven Active Zone Builder (0 heap allocations; handles ALL 21 Overworld Regions + 12 Dungeons!)
+pub fn world_rebuild_active_zone(
+    mut g: GameState,
+    zone_id: u16,
+    era: u8,
+    lw_room: u8,
+    state_sig: u32,
+    for_title: bool,
+) {
+    world_clear_all_pools(mut g)
+
+    if for_title {
+        world_build_kokiri_courtyard(mut g, ERA_CHILD, true)
+        world_build_zone_chunks(mut g)
+        g.world.loaded_zone_id = ZONE_KOKIRI_FOREST
+        g.world.loaded_era = ERA_CHILD
+        g.world.loaded_lw_room = 0u8
+        g.world.loaded_state_sig = 0u32
+        g.world.title_scene_loaded = true
+        return
+    }
+
+    g.world.title_scene_loaded = false
+
+    if zone_id >= ZONE_DEKU_TREE && zone_id <= ZONE_GANONS_CASTLE {
+        dungeon_rebuild_active_room(mut g, zone_id)
+        g.world.loaded_zone_id = zone_id
+        g.world.loaded_era = era
+        g.world.loaded_lw_room = 0u8
+        g.world.loaded_state_sig = world_compute_state_sig(g)
+        return
+    }
+
+    let z8 = if zone_id < 21u16 { zone_id.to_u8() } else { 0u8 }
+
+    if z8 == 0u8 {
+        world_build_kokiri_courtyard(mut g, era, false)
+    } else if z8 == 1u8 {
+        world_build_lost_woods_room(mut g, lw_room, era)
+    } else {
+        let meta = ZONE_META[z8.to_u64()]
+        let min_x = meta.min_x_dm.to_f32() * 0.1f32
+        let max_x = meta.max_x_dm.to_f32() * 0.1f32
+        let min_z = meta.min_z_dm.to_f32() * 0.1f32
+        let max_z = meta.max_z_dm.to_f32() * 0.1f32
+        g.world.min_x = min_x
+        g.world.max_x = max_x
+        g.world.min_z = min_z
+        g.world.max_z = max_z
+
+        let base_col = if era == ERA_ADULT { meta.alt_floor_rgba } else { meta.floor_rgba }
+        let base_pat = pattern_from_u8(if era == ERA_ADULT { meta.alt_floor_pat } else { meta.floor_pat })
+        let base_flags = if z8 == 14u8 && era == ERA_ADULT {
+            SURF_SLIPPERY_ICE
+        } else if z8 == 12u8 {
+            SURF_HOT_FLOOR
+        } else {
+            SURF_NORMAL
+        }
+
+        // Base ground slab (exclude Gerudo canyon, Adult Ganon's Castle lava moat, and DMC lava caldera!)
+        if z8 != 17u8 && z8 != 12u8 && !(z8 == 7u8 && era == ERA_ADULT) {
+            g.slabs.push(RuntimeSlab {
+                min_x: min_x, max_x: max_x, min_z: min_z, max_z: max_z,
+                y0: 0.0f32, slope_x: 0.0f32, slope_z: 0.0f32,
+                surface_flags: base_flags, active: true, pad: 0u16,
+            })
+        }
+
+        // Subdivided tiled floor mesh within strict tri budget (tile_div x tile_div <= 64 quads = 128 tris!)
+        let divs = std.num.clamp(meta.tile_div.to_i32(), 4i32, 8i32)
+        let dx = (max_x - min_x) / divs.to_f32()
+        let dz = (max_z - min_z) / divs.to_f32()
+        let gx: i32 = 0i32
+        while gx < divs {
+            let gz: i32 = 0i32
+            while gz < divs {
+                let x0 = min_x + gx.to_f32() * dx
+                let x1 = x0 + dx
+                let z0 = min_z + gz.to_f32() * dz
+                let z1 = z0 + dz
+                let fy = if z8 == 17u8 && x0 > -5.0f32 && x1 < 5.0f32 {
+                    -10.5f32
+                } else if z8 == 7u8 && era == ERA_ADULT && z0 >= -16.5f32 && z1 <= 3.5f32 {
+                    -2.8f32
+                } else if z8 == 12u8 {
+                    -2.8f32
+                } else {
+                    0.0f32
+                }
+                world_push_quad(
+                    mut g.raster.zone_verts, mut g.raster.zone_tris,
+                    Vec3.new(x0, fy, z1), Vec3.new(x1, fy, z1),
+                    Vec3.new(x1, fy, z0), Vec3.new(x0, fy, z0),
+                    4.0f32, 4.0f32, base_col, base_pat, 0u16, 0u8
+                )
+                gz += 1i32
+            }
+            gx += 1i32
+        }
+
+        // Subtle perimeter curb walls (low visual frame keeping world bounds clear)
+        let wall_c = pack_rgba(120u32, 112u32, 102u32, 255u32)
+        let cx_mid = (min_x + max_x) * 0.5f32
+        let cz_mid = (min_z + max_z) * 0.5f32
+        let half_x = (max_x - min_x) * 0.5f32
+        let half_z = (max_z - min_z) * 0.5f32
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx_mid, 0.0f32, min_z - 0.5f32, half_x, 1.2f32, 0.5f32, wall_c, .Brick)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, cx_mid, 0.0f32, max_z + 0.5f32, half_x, 1.2f32, 0.5f32, wall_c, .Brick)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, min_x - 0.5f32, 0.0f32, cz_mid, 0.5f32, 1.2f32, half_z, wall_c, .Brick)
+        world_push_box(mut g.raster.zone_verts, mut g.raster.zone_tris, max_x + 0.5f32, 0.0f32, cz_mid, 0.5f32, 1.2f32, half_z, wall_c, .Brick)
+    }
+
+    // Expand Special Slabs (Roads, Bridges, Ramps, >45-deg Slopes, Ice, Terraces)
+    let i: u64 = 0u64
+    let n_slabs = ZONE_SLABS.len()
+    while i < n_slabs {
+        let sp = ZONE_SLABS[i]
+        if sp.zone_id == z8 && world_era_matches(sp.era_mask, era) && world_eval_cond(g, sp.cond_id) {
+            if g.slabs.len() < MAX_SLABS {
+                let rsl = RuntimeSlab {
+                    min_x: sp.min_x_dm.to_f32() * 0.1f32,
+                    max_x: sp.max_x_dm.to_f32() * 0.1f32,
+                    min_z: sp.min_z_dm.to_f32() * 0.1f32,
+                    max_z: sp.max_z_dm.to_f32() * 0.1f32,
+                    y0: sp.y0_dm.to_f32() * 0.1f32,
+                    slope_x: sp.slope_x_milli.to_f32() * 0.001f32,
+                    slope_z: sp.slope_z_milli.to_f32() * 0.001f32,
+                    surface_flags: sp.surface_flags,
+                    active: true,
+                    pad: 0u16,
+                }
+                g.slabs.push(rsl)
+                if sp.draw_flag != 0u8 {
+                    world_push_slab_quad(mut g, rsl, sp.rgba, pattern_from_u8(sp.pat))
+                }
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand 3D Landmarks, Buildings, Gates, Walls & Trees
+    i = 0u64
+    let n_structs = ZONE_STRUCTS.len()
+    while i < n_structs {
+        let st = ZONE_STRUCTS[i]
+        if st.zone_id == z8 && world_era_matches(st.era_mask, era) && world_eval_cond(g, st.cond_id) {
+            world_push_struct_shape(mut g, st)
+        }
+        i += 1u64
+    }
+
+    // Expand Water, Lava, Quicksand & Canyon River-Drop Volumes
+    i = 0u64
+    let n_waters = ZONE_WATERS.len()
+    while i < n_waters {
+        let w = ZONE_WATERS[i]
+        if w.zone_id == z8 && world_era_matches(w.era_mask, era) && world_eval_cond(g, w.cond_id) {
+            if g.waters.len() < MAX_WATERS {
+                let min_x = w.min_x_dm.to_f32() * 0.1f32
+                let max_x = w.max_x_dm.to_f32() * 0.1f32
+                let min_z = w.min_z_dm.to_f32() * 0.1f32
+                let max_z = w.max_z_dm.to_f32() * 0.1f32
+                let sy = w.surf_y_dm.to_f32() * 0.1f32
+                let fy = w.floor_y_dm.to_f32() * 0.1f32
+                g.waters.push(RuntimeWater {
+                    min_x: min_x, max_x: max_x, min_z: min_z, max_z: max_z,
+                    surface_y: sy, floor_y: fy,
+                    current_vx: w.cur_vx_dm.to_f32() * 0.1f32,
+                    current_vz: w.cur_vz_dm.to_f32() * 0.1f32,
+                    kind: w.kind, dst_zone: w.dst_zone, active: true, pad: 0u8,
+                })
+                // Render animated surface opaque (alpha_mode=0) so WaterAnim/LavaAnim ripples show cleanly!
+                let wy = if sy == 0.0f32 { 0.03f32 } else { sy }
+                world_push_quad(
+                    mut g.raster.zone_verts, mut g.raster.zone_tris,
+                    Vec3.new(min_x, wy, max_z), Vec3.new(max_x, wy, max_z),
+                    Vec3.new(max_x, wy, min_z), Vec3.new(min_x, wy, min_z),
+                    6.0f32, 6.0f32, w.rgba, pattern_from_u8(w.pat), 1u16, 0u8
+                )
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand Climbable Ladders, Vines, Grates & Ledges
+    i = 0u64
+    let n_climbs = ZONE_CLIMBS.len()
+    while i < n_climbs {
+        let cl = ZONE_CLIMBS[i]
+        if cl.zone_id == z8 && world_era_matches(cl.era_mask, era) && world_eval_cond(g, cl.cond_id) {
+            if g.climbs.len() < MAX_CLIMBS {
+                let rc = RuntimeClimb {
+                    min_x: cl.min_x_dm.to_f32() * 0.1f32,
+                    max_x: cl.max_x_dm.to_f32() * 0.1f32,
+                    min_y: cl.min_y_dm.to_f32() * 0.1f32,
+                    max_y: cl.max_y_dm.to_f32() * 0.1f32,
+                    min_z: cl.min_z_dm.to_f32() * 0.1f32,
+                    max_z: cl.max_z_dm.to_f32() * 0.1f32,
+                    normal_x: cl.nx_i8.to_f32(),
+                    normal_z: cl.nz_i8.to_f32(),
+                    kind: cl.kind,
+                    active: true,
+                    pad: 0u16,
+                }
+                g.climbs.push(rc)
+                let col = if cl.kind == CLIMB_VINE { pack_rgba(58u32, 146u32, 54u32, 255u32) } else { pack_rgba(148u32, 102u32, 56u32, 255u32) }
+                world_push_box(
+                    mut g.raster.zone_verts, mut g.raster.zone_tris,
+                    (rc.min_x + rc.max_x) * 0.5f32, rc.min_y, (rc.min_z + rc.max_z) * 0.5f32,
+                    std.f32.max(0.15f32, (rc.max_x - rc.min_x) * 0.5f32),
+                    std.f32.max(0.25f32, (rc.max_y - rc.min_y) * 0.5f32),
+                    std.f32.max(0.15f32, (rc.max_z - rc.min_z) * 0.5f32),
+                    col, pattern_from_u8(cl.pat)
+                )
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand Strength-Gated Push/Pull Blocks (paired 1:1 with a live AABB collider updated on the same frame!)
+    i = 0u64
+    let n_blocks = ZONE_BLOCKS.len()
+    while i < n_blocks {
+        let bl = ZONE_BLOCKS[i]
+        if bl.zone_id == z8 && world_era_matches(bl.era_mask, era) && world_eval_cond(g, bl.cond_id) {
+            if g.push_blocks.len() < MAX_PUSH_BLOCKS && g.colliders.len() < MAX_COLLIDERS {
+                let cx = bl.cx_dm.to_f32() * 0.1f32
+                let by = bl.by_dm.to_f32() * 0.1f32
+                let cz = bl.cz_dm.to_f32() * 0.1f32
+                let hx = bl.hx_dm.to_f32() * 0.1f32
+                let hy = bl.hy_dm.to_f32() * 0.1f32
+                let hz = bl.hz_dm.to_f32() * 0.1f32
+                let cidx = g.colliders.len().to_u16()
+                g.colliders.push(Aabb {
+                    min: Vec3.new(cx - hx, by, cz - hz),
+                    max: Vec3.new(cx + hx, by + hy * 2.0f32, cz + hz),
+                })
+                g.push_blocks.push(RuntimeBlock {
+                    pos: Vec3.new(cx, by, cz),
+                    half_ext: Vec3.new(hx, hy, hz),
+                    rail_min: bl.rail_min_dm.to_f32() * 0.1f32,
+                    rail_max: bl.rail_max_dm.to_f32() * 0.1f32,
+                    cur_offset: if bl.axis == 0u8 { cx } else { cz },
+                    flag_id: bl.flag_id,
+                    collider_idx: cidx,
+                    rail_axis: bl.axis,
+                    strength_req: bl.strength_req,
+                    solved: false,
+                    active: true,
+                })
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand Liftable / Throwable / Cucco-Glide Props
+    i = 0u64
+    let n_lifts = ZONE_LIFTS.len()
+    while i < n_lifts {
+        let lf = ZONE_LIFTS[i]
+        if lf.zone_id == z8 && world_era_matches(lf.era_mask, era) && world_eval_cond(g, lf.cond_id) {
+            if g.lift_props.len() < MAX_LIFT_PROPS {
+                g.lift_props.push(RuntimeLiftProp {
+                    pos: Vec3.new(lf.x_dm.to_f32() * 0.1f32, lf.y_dm.to_f32() * 0.1f32, lf.z_dm.to_f32() * 0.1f32),
+                    vel: Vec3.zero(),
+                    reward_id: lf.reward_id,
+                    flag_id: lf.flag_id,
+                    kind: carry_from_u8(lf.carry_kind),
+                    strength_req: lf.strength_req,
+                    state: 0u8,
+                    respawn_timer: 0u8,
+                })
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand Epona Jump Barriers (paired with solid AABB colliders skipped ONLY during airborne Epona leap!)
+    i = 0u64
+    let n_barriers = ZONE_BARRIERS.len()
+    while i < n_barriers {
+        let jb = ZONE_BARRIERS[i]
+        if jb.zone_id == z8 && world_era_matches(jb.era_mask, era) && world_eval_cond(g, jb.cond_id) {
+            if g.jump_barriers.len() < MAX_JUMP_BARRIERS && g.colliders.len() < MAX_COLLIDERS {
+                let x0 = jb.min_x_dm.to_f32() * 0.1f32
+                let x1 = jb.max_x_dm.to_f32() * 0.1f32
+                let z0 = jb.min_z_dm.to_f32() * 0.1f32
+                let z1 = jb.max_z_dm.to_f32() * 0.1f32
+                let ty = jb.top_y_dm.to_f32() * 0.1f32
+                let cidx = g.colliders.len().to_u8()
+                g.colliders.push(Aabb {
+                    min: Vec3.new(x0, -2.0f32, z0),
+                    max: Vec3.new(x1, ty + 1.0f32, z1),
+                })
+                g.jump_barriers.push(RuntimeJumpBarrier {
+                    min_x: x0, max_x: x1, min_z: z0, max_z: z1, top_y: ty,
+                    normal_x: if jb.nx_sign != 0u8 { 1.0f32 } else { 0.0f32 },
+                    kind: jb.kind, axis: jb.axis, collider_idx: cidx, active: true,
+                })
+            }
+        }
+        i += 1u64
+    }
+
+    // Expand Bidirectional Overworld & Dungeon Seam Portals (Lost Woods builds its own 4 directional portals!)
+    if z8 != 1u8 {
+        i = 0u64
+        let n_portals = ZONE_PORTALS.len()
+        while i < n_portals {
+            let p = ZONE_PORTALS[i]
+            if p.zone_id == z8 && world_era_matches(p.era_mask, era) {
+                if g.portals.len() < MAX_PORTALS {
+                    g.portals.push(RuntimePortal {
+                        min_x: p.min_x_dm.to_f32() * 0.1f32,
+                        max_x: p.max_x_dm.to_f32() * 0.1f32,
+                        min_z: p.min_z_dm.to_f32() * 0.1f32,
+                        max_z: p.max_z_dm.to_f32() * 0.1f32,
+                        min_y: p.min_y_dm.to_f32() * 0.1f32,
+                        max_y: p.max_y_dm.to_f32() * 0.1f32,
+                        dst_zone: p.dst_zone,
+                        dst_entrance: p.dst_entrance,
+                        gate_cond: p.gate_cond,
+                        flags: p.flags,
+                    })
+                }
+            }
+            i += 1u64
+        }
+    }
+
+    // Expand Interactive Actors & Parallel TargetProps
+    i = 0u64
+    let n_actors = ZONE_ACTORS.len()
+    while i < n_actors {
+        let a = ZONE_ACTORS[i]
+        if a.zone_id == z8 && world_era_matches(a.era_mask, era) && world_eval_cond(g, a.cond_id) {
+            if g.targets.len() < MAX_TARGETS && g.world_objs.len() < MAX_WORLD_OBJS {
+                let pos = Vec3.new(a.x_dm.to_f32() * 0.1f32, a.y_dm.to_f32() * 0.1f32, a.z_dm.to_f32() * 0.1f32)
+                let tidx = g.targets.len().to_u8()
+                let navi = navi_from_u8(a.navi_u8)
+                g.targets.push(TargetProp {
+                    pos: pos,
+                    radius: a.rad_dm.to_f32() * 0.1f32,
+                    height: a.h_dm.to_f32() * 0.1f32,
+                    color: a.rgba,
+                    kind: if navi is .Yellow { 1u16 } else if navi is .Green { 2u16 } else { 0u16 },
+                    hp: if navi is .Yellow { 4u16 } else { 0u16 },
+                    max_hp: if navi is .Yellow { 4u16 } else { 0u16 },
+                    navi: navi,
+                    active: true,
+                })
+                g.world_objs.push(RuntimeWorldObj {
+                    pos: pos,
+                    radius: std.f32.max(1.2f32, a.rad_dm.to_f32() * 0.15f32),
+                    facing_yaw: 0.0f32,
+                    obj_id: a.obj_id,
+                    param: a.param,
+                    action: action_from_u8(a.action_u8),
+                    obj_kind: a.obj_kind,
+                    target_idx: tidx,
+                    active: true,
+                })
+            }
+        }
+        i += 1u64
+    }
+
+    // Spawn O4 Overworld Bestiary actors (safe distance from entrances; 0 actors in Child Kokiri Forest!)
+    enemies_spawn_for_overworld_zone(mut g, zone_id, era)
+
+    world_build_zone_chunks(mut g)
+    g.world.loaded_zone_id = zone_id
+    g.world.loaded_era = era
+    g.world.loaded_lw_room = lw_room
+    g.world.loaded_state_sig = state_sig
+    g.world.drawbridge_raised = z8 == 3u8 && world_eval_cond(g, COND_CHILD_DRAWBRIDGE_RAISED)
+    g.world.lake_drained = z8 == 16u8 && world_eval_cond(g, COND_LAKE_DRAINED)
+    g.world.gerudo_bridge_broken = z8 == 17u8 && world_eval_cond(g, COND_GERUDO_BRIDGE_BROKEN)
+}
+
+// Guarantees Title & FileSelect ALWAYS render exact bit-identical O1 Kokiri vista!
+pub fn world_ensure_title_scene(mut g: GameState) {
+    if !g.world.title_scene_loaded || g.world.loaded_zone_id != ZONE_KOKIRI_FOREST || g.world.loaded_era != ERA_CHILD {
+        world_rebuild_active_zone(mut g, ZONE_KOKIRI_FOREST, ERA_CHILD, 0u8, 0u32, true)
+    }
+}
+
+// Zero-Alloc Lazy Sync (handles direct g.zone_id pokes without overwriting g.player.pos!)
+pub fn world_sync_loaded_zone(mut g: GameState) {
+    let era = world_active_era(g)
+    let sig = world_compute_state_sig(g)
+    let lw = if g.zone_id == ZONE_LOST_WOODS { g.world.lw_room } else { 0u8 }
+    if g.world.title_scene_loaded
+        || g.world.loaded_zone_id != g.zone_id
+        || g.world.loaded_era != era
+        || g.world.loaded_lw_room != lw
+        || g.world.loaded_state_sig != sig {
+        world_rebuild_active_zone(mut g, g.zone_id, era, lw, sig, false)
+    }
+}
+
+// Spawn placement from SaveSlot (preserves exact O1 (0,0,4.5) in Kokiri Forest & Hyrule Field!)
+pub fn world_load_zone_for_spawn(mut g: GameState) {
+    let era = world_active_era(g)
+    g.world.lw_room = 0u8
+    g.world.prev_zone_id = g.zone_id
+    g.world.portal_cooldown = 20u8
+    g.dungeon.room_id = 0u8
+    if g.zone_id >= ZONE_DEKU_TREE && g.zone_id <= ZONE_GANONS_CASTLE {
+        dungeon_sync_runtime_from_slot(mut g, (g.zone_id - ZONE_DEKU_TREE).to_u8())
+    } else {
+        g.dungeon = DungeonRuntime.default()
+    }
+    let sig = world_compute_state_sig(g)
+    world_rebuild_active_zone(mut g, g.zone_id, era, 0u8, sig, false)
+
+    let (pos, yaw) = world_lookup_entrance(g.zone_id, 0u8)
+    g.player.pos = pos
+    g.player.yaw = yaw
+    g.motion.last_ground_y = pos.y
+    g.cam.yaw = yaw
+    g.cam.pitch = 0.14f32
+    g.cam.eye_y_smooth = pos.y + 1.15f32
+    if g.zone_id == ZONE_KOKIRI_FOREST {
+        g.cam.pos = Vec3.new(0.0f32, 2.6f32, 10.3f32)
+        g.cam.target = Vec3.new(0.0f32, 1.2f32, 4.5f32)
+    } else {
+        let (sy, cy) = std.f32.sin_cos(yaw)
+        g.cam.pos = Vec3.new(pos.x - sy * g.cam.dist, pos.y + 2.6f32, pos.z + cy * g.cam.dist)
+        g.cam.target = Vec3.new(pos.x, pos.y + 1.2f32, pos.z)
+    }
+    world_on_zone_enter(mut g)
+}
+
+// Full Bidirectional Zone Transition (with Epona carryover vs clean dismount & zero portal bounce!)
+pub fn world_transition_zone(mut g: GameState, dst_zone: u16, entrance_id: u8) -> bool {
+    if dst_zone >= ZONE_COUNT {
+        return false
+    }
+    let prev = g.zone_id
+    g.world.prev_zone_id = prev
+    g.zone_id = dst_zone
+    g.world.last_entrance_id = entrance_id.to_u16()
+    g.world.portal_cooldown = 20u8
+
+    if dst_zone >= ZONE_DEKU_TREE && dst_zone <= ZONE_GANONS_CASTLE {
+        g.dungeon = DungeonRuntime.default()
+        g.dungeon.room_id = 0u8
+        g.dungeon.door_cooldown = 18u8
+        dungeon_sync_runtime_from_slot(mut g, (dst_zone - ZONE_DEKU_TREE).to_u8())
+    } else {
+        g.dungeon = DungeonRuntime.default()
+        g.collapse_timer_frames = 0u32
+    }
+
+    // Set canonical Lost Woods room when entering from shortcuts/SFM
+    if dst_zone == ZONE_LOST_WOODS {
+        g.world.lw_room = if entrance_id == 1u8 {
+            2u8
+        } else if entrance_id == 2u8 {
+            3u8
+        } else if entrance_id == 3u8 {
+            6u8
+        } else {
+            0u8
+        }
+    } else {
+        g.world.lw_room = 0u8
+    }
+
+    // Clear Z-lock & mid-action transient timers while preserving minimap_visible!
+    g.cam.z_locked = false
+    g.cam.z_navi = .Off
+    g.cam.z_snap_frames = 0u8
+    g.cam.letterbox_px = 0.0f32
+    g.cam.cam_mode = if g.player.on_epona { .EponaFollow } else { .Follow }
+    g.player.vel = Vec3.zero()
+    g.player.roll_timer = 0u8
+    g.player.sword_timer = 0u8
+    g.player.bonk_timer = 0u8
+    g.player.shield_up = false
+    g.motion.carry = .None
+    g.motion.hover_frames = 0u16
+    g.motion.dive_breath_frames = 0u16
+    g.motion.action_timer = 0u16
+    g.motion.recovery_frames = 0u8
+    g.motion.c_up_active = false
+    g.motion.hazard_kind = .None
+    g.motion.hazard_timer_frames = 0u32
+
+    let sidx = g.active_slot.to_u64()
+    let era = world_active_era(g)
+    let epona_ok = if sidx < SRAM_SLOT_COUNT {
+        epona_can_summon(era, dst_zone, g.save.slots[sidx].epona_unlocked)
+    } else {
+        false
+    }
+
+    let (pos, yaw) = world_lookup_entrance(dst_zone, entrance_id)
+    if g.player.on_epona && epona_ok {
+        g.epona.present = true
+        g.epona.zone_id = dst_zone
+        g.epona.pos = pos
+        g.epona.yaw = yaw
+        g.epona.speed = 0.0f32
+        g.epona.vel = Vec3.zero()
+        g.epona.jump_frames = 0u8
+        g.epona.carrots = EPONA_MAX_CARROTS
+        g.epona.exhausted = false
+        g.epona.regen_timer = 0u16
+        g.epona.boost_frames = 0u16
+        g.epona.jumped_ranch_fence = false
+        g.player.pos = Vec3.new(pos.x, pos.y + 1.25f32, pos.z)
+        g.player.yaw = yaw
+        g.motion.loco = .MountedEpona
+    } else {
+        g.player.on_epona = false
+        g.epona = EponaState.default()
+        g.player.pos = pos
+        g.player.yaw = yaw
+        g.motion.loco = .Ground
+        g.cam.cam_mode = .Follow
+    }
+
+    g.motion.last_ground_y = pos.y
+    g.motion.fall_start_y = pos.y
+    g.cam.yaw = yaw
+    g.cam.eye_y_smooth = pos.y + 1.15f32
+    let (sy, cy) = std.f32.sin_cos(yaw)
+    g.cam.pos = Vec3.new(pos.x - sy * g.cam.dist, pos.y + 2.6f32, pos.z + cy * g.cam.dist)
+    g.cam.target = Vec3.new(pos.x, pos.y + 1.2f32, pos.z)
+
+    let sig = world_compute_state_sig(g)
+    world_rebuild_active_zone(mut g, dst_zone, era, g.world.lw_room, sig, false)
+    world_on_zone_enter(mut g)
+    audio_trigger_sfx(mut g.audio, 587.33f32, 2200u32, 0.14f32)
+    true
+}
+
+// Exact 10-Room Lost Woods Directional Tunnel Transition (dir: 0=Left, 1=Straight, 2=Right, 3=Back)
+pub fn world_step_lost_woods_tunnel(mut g: GameState, dir: u8) -> bool {
+    if g.zone_id != ZONE_LOST_WOODS || dir >= 4u8 {
+        return false
+    }
+    let cur = if g.world.lw_room < 10u8 { g.world.lw_room.to_u64() } else { 0u64 }
+    let spec = LW_GRAPH[cur]
+    let dst = if dir == 0u8 {
+        spec.left_dst
+    } else if dir == 1u8 {
+        spec.straight_dst
+    } else if dir == 2u8 {
+        spec.right_dst
+    } else {
+        spec.back_dst
+    }
+
+    // Check Goron City boulder blocking LW_2 Straight -> Goron City until cleared!
+    if cur == 2u64 && dir == 1u8 && world_eval_cond(g, COND_LW_GORON_BOULDER_INTACT) {
+        return false
+    }
+
+    // Check Adult Mido gate blocking LW_4 Straight -> LW_5 until Saria's Song played!
+    if cur == 4u64 && dir == 1u8 && world_eval_cond(g, COND_MIDO_BLOCK_WOODS) {
+        return false
+    }
+
+    if dst == LW_DST_RESET {
+        g.world.lw_room = 0u8
+        g.world.portal_cooldown = 20u8
+        let era = world_active_era(g)
+        let sig = world_compute_state_sig(g)
+        world_rebuild_active_zone(mut g, ZONE_LOST_WOODS, era, 0u8, sig, false)
+        g.player.pos = Vec3.new(0.0f32, 0.0f32, 8.5f32)
+        g.player.yaw = 0.0f32
+        audio_trigger_sfx(mut g.audio, 392.0f32, 3200u32, 0.16f32)
+        return true
+    }
+
+    if dst == LW_DST_PORTAL {
+        return world_transition_zone(mut g, spec.portal_zone.to_u16(), spec.portal_ent)
+    }
+
+    if dst < 10u8 {
+        g.world.lw_room = dst
+        g.world.portal_cooldown = 20u8
+        let era = world_active_era(g)
+        let sig = world_compute_state_sig(g)
+        world_rebuild_active_zone(mut g, ZONE_LOST_WOODS, era, dst, sig, false)
+        // Entering next room places Link at Back (+Z) facing Straight (-Z)
+        g.player.pos = Vec3.new(0.0f32, 0.0f32, 8.5f32)
+        g.player.yaw = 0.0f32
+        g.cam.yaw = 0.0f32
+        audio_trigger_sfx(mut g.audio, 659.25f32, 1800u32, 0.14f32)
+        return true
+    }
+    false
+}
+
+// Spatial Audio Cue inside Lost Woods (swells toward primary_dir true tunnel, fades toward sunlit mist)
+pub fn world_update_lost_woods_audio_hint(mut g: GameState) {
+    if g.zone_id != ZONE_LOST_WOODS {
+        g.world.lw_audio_hint_gain = 1.0f32
+        return
+    }
+    let cur = if g.world.lw_room < 10u8 { g.world.lw_room.to_u64() } else { 0u64 }
+    let pdir = LW_GRAPH[cur].primary_dir
+    if pdir >= 4u8 {
+        g.world.lw_audio_hint_gain = 0.90f32
+        return
+    }
+    let tx = if pdir == 0u8 { -12.6f32 } else if pdir == 2u8 { 12.6f32 } else { 0.0f32 }
+    let tz = if pdir == 1u8 { -12.6f32 } else if pdir == 3u8 { 12.6f32 } else { 0.0f32 }
+    let dx = tx - g.player.pos.x
+    let dz = tz - g.player.pos.z
+    let dist = std.f32.hypot(dx, dz)
+    let prox = std.f32.clamp(1.0f32 - dist / 18.0f32, 0.0f32, 1.0f32)
+    let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+    let dot = if dist > 0.05f32 {
+        std.f32.clamp((dx * sy + dz * (-cy)) / dist, 0.0f32, 1.0f32)
+    } else {
+        1.0f32
+    }
+    g.world.lw_audio_hint_gain = 0.55f32 + 0.95f32 * prox * (0.4f32 + 0.6f32 * dot)
+}
+
+// Canonical Zone-Entry Story Triggers (Prelude, Light Arrows, Strict Hyrule-Field Nocturne, Moat Ocarina, Warp Songs)
+pub fn world_on_zone_enter(mut g: GameState) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    let era = g.save.slots[sidx].era
+    let meds = g.save.slots[sidx].medallions
+    let stones = g.save.slots[sidx].spiritual_stones
+
+    // 1. Temple of Time (Adult): Prelude of Light (post-Forest) & Light Arrows (post-Shadow+Spirit)
+    if g.zone_id == ZONE_TEMPLE_OF_TIME && era == ERA_ADULT {
+        if (meds & MED_FOREST) != 0u8 && (g.save.slots[sidx].slot_flags & SLOT_FLAG_PRELUDE_UNLOCKED) == 0u32 {
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_PRELUDE_UNLOCKED
+            g.save.slots[sidx].songs_mask |= SONG_BIT_PRELUDE
+            g.world.last_world_event_id = 1u8
+            world_mark_progress_dirty(mut g)
+        }
+        if (meds & (MED_SHADOW | MED_SPIRIT)) == (MED_SHADOW | MED_SPIRIT)
+            && (g.save.slots[sidx].story_flags[3u64] & ST3_LIGHT_ARROWS_GRANTED) == 0u8 {
+            g.save.slots[sidx].story_flags[3u64] |= ST3_LIGHT_ARROWS_GRANTED
+            g.save.slots[sidx].inventory_slots[16u64] = ITEM_LIGHT_ARROW
+            g.world.last_world_event_id = 2u8
+            world_mark_progress_dirty(mut g)
+        }
+    }
+
+    // 2. Kakariko Village (Adult): STRICT N64 Nocturne Trigger — ONLY entering from ZONE_HYRULE_FIELD with Forest+Fire+Water!
+    if g.zone_id == ZONE_KAKARIKO_VILLAGE
+        && era == ERA_ADULT
+        && g.world.prev_zone_id == ZONE_HYRULE_FIELD
+        && (meds & (MED_FOREST | MED_FIRE | MED_WATER)) == (MED_FOREST | MED_FIRE | MED_WATER)
+        && (g.save.slots[sidx].story_flags[2u64] & ST2_NOCTURNE_SEEN) == 0u8 {
+        g.save.slots[sidx].story_flags[2u64] |= ST2_NOCTURNE_SEEN
+        g.save.slots[sidx].songs_mask |= SONG_BIT_NOCTURNE
+        g.world.last_world_event_id = 3u8
+        world_mark_progress_dirty(mut g)
+    }
+
+    // 3. Hyrule Field (Child): 3 Spiritual Stones at Castle Moat -> Ocarina of Time + Song of Time!
+    if g.zone_id == ZONE_HYRULE_FIELD
+        && era == ERA_CHILD
+        && (stones & 0x07u8) == 0x07u8
+        && (g.save.slots[sidx].story_flags[1u64] & ST1_GANONDORF_MOAT) == 0u8 {
+        g.save.slots[sidx].story_flags[1u64] |= ST1_GANONDORF_MOAT
+        g.save.slots[sidx].overworld_flags[1u64] |= OW1_CASTLE_MOAT_OCARINA
+        g.save.slots[sidx].inventory_slots[7u64] = ITEM_OCARINA_OF_TIME
+        g.save.slots[sidx].songs_mask |= SONG_BIT_TIME
+        g.world.last_world_event_id = 4u8
+        world_mark_progress_dirty(mut g)
+    }
+
+    // 4. Sacred Forest Meadow (Adult): Sheik teaches Minuet of Forest
+    if g.zone_id == ZONE_SACRED_FOREST_MEADOW
+        && era == ERA_ADULT
+        && (g.save.slots[sidx].story_flags[0u64] & ST0_MINUET_LEARNED) == 0u8 {
+        g.save.slots[sidx].story_flags[0u64] |= ST0_MINUET_LEARNED
+        g.save.slots[sidx].songs_mask |= SONG_BIT_MINUET
+        g.world.last_world_event_id = 5u8
+        world_mark_progress_dirty(mut g)
+    }
+
+    // 5. Death Mountain Crater (Adult): Sheik teaches Bolero of Fire (on central island/Hookshot reach)
+    if g.zone_id == ZONE_DEATH_MOUNTAIN_CRATER
+        && era == ERA_ADULT
+        && (g.save.slots[sidx].story_flags[3u64] & ST3_BOLERO_LEARNED) == 0u8 {
+        g.save.slots[sidx].story_flags[3u64] |= ST3_BOLERO_LEARNED
+        g.save.slots[sidx].songs_mask |= SONG_BIT_BOLERO
+        g.world.last_world_event_id = 6u8
+        world_mark_progress_dirty(mut g)
+    }
+
+    // 6. Desert Colossus (Adult): Entering/exiting Spirit Temple triggers Sheik Requiem of Spirit
+    if g.zone_id == ZONE_DESERT_COLOSSUS
+        && era == ERA_ADULT
+        && g.world.prev_zone_id == ZONE_SPIRIT_TEMPLE
+        && (g.save.slots[sidx].story_flags[3u64] & ST3_REQUIEM_LEARNED) == 0u8 {
+        g.save.slots[sidx].story_flags[3u64] |= ST3_REQUIEM_LEARNED
+        g.save.slots[sidx].songs_mask |= SONG_BIT_REQUIEM
+        g.world.last_world_event_id = 7u8
+        world_mark_progress_dirty(mut g)
+    }
+
+    // 7. Lake Hylia (Adult): Refills automatically once Water Medallion owned
+    if g.zone_id == ZONE_LAKE_HYLIA && era == ERA_ADULT && (meds & MED_WATER) != 0u8 {
+        if (g.save.slots[sidx].story_flags[3u64] & ST3_LAKE_HYLIA_REFILLED) == 0u8 {
+            g.save.slots[sidx].story_flags[3u64] |= ST3_LAKE_HYLIA_REFILLED
+            world_mark_progress_dirty(mut g)
+        }
+    }
+}
+
+// Door of Time (strictly requires 3 Spiritual Stones + Ocarina of Time + Song of Time in Temple of Time)
+pub fn world_try_open_door_of_time(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.zone_id != ZONE_TEMPLE_OF_TIME {
+        return false
+    }
+    if (g.save.slots[sidx].spiritual_stones & 0x07u8) != 0x07u8 {
+        return false
+    }
+    if g.save.slots[sidx].inventory_slots[7u64] != ITEM_OCARINA_OF_TIME {
+        return false
+    }
+    if (g.save.slots[sidx].songs_mask & SONG_BIT_TIME) == 0u16 {
+        return false
+    }
+    g.save.slots[sidx].slot_flags |= SLOT_FLAG_DOOR_OF_TIME_OPEN
+    g.world.last_world_event_id = 10u8
+    world_mark_progress_dirty(mut g)
+    world_sync_loaded_zone(mut g)
+    audio_trigger_sfx(mut g.audio, 987.77f32, 6400u32, 0.22f32)
+    true
+}
+
+// Pedestal of Time Bidirectional Time Travel (STRICT N64 preconditions!)
+// - Child -> Adult: requires SLOT_FLAG_DOOR_OF_TIME_OPEN
+// - Adult -> Child: strictly requires BOTH MED_FOREST AND SLOT_FLAG_PRELUDE_UNLOCKED!
+pub fn world_try_pedestal_time_travel(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.zone_id != ZONE_TEMPLE_OF_TIME {
+        return false
+    }
+    let era = g.save.slots[sidx].era
+    if era == ERA_CHILD {
+        if (g.save.slots[sidx].slot_flags & SLOT_FLAG_DOOR_OF_TIME_OPEN) == 0u32 {
+            return false
+        }
+        let ok = trigger_time_skip(mut g, true)
+        if ok {
+            world_sync_loaded_zone(mut g)
+        }
+        return ok
+    }
+    if (g.save.slots[sidx].medallions & MED_FOREST) == 0u8 {
+        return false
+    }
+    if (g.save.slots[sidx].slot_flags & SLOT_FLAG_PRELUDE_UNLOCKED) == 0u32 {
+        return false
+    }
+    let ok = trigger_time_skip(mut g, false)
+    if ok {
+        world_sync_loaded_zone(mut g)
+    }
+    ok
+}
+
+// Shared access check for all 6 Free (0 Rupees!) N64 Great Fairy Fountains
+pub fn world_great_fairy_accessible(g: GameState, fairy_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || fairy_id >= 6u8 {
+        return false
+    }
+    let spec = GREAT_FAIRIES[fairy_id.to_u64()]
+    if !world_era_matches(spec.era_mask, g.save.slots[sidx].era) {
+        return false
+    }
+    if (g.save.slots[sidx].songs_mask & SONG_BIT_LULLABY) == 0u16 {
+        return false
+    }
+    if spec.entry_req == 3u8 {
+        let strength = player_effective_strength(g.save.slots[sidx].era, g.save.slots[sidx].upgrades_packed)
+        return strength >= 3u8 || (g.save.slots[sidx].overworld_flags[1u64] & OW1_GANON_FAIRY_PILLAR) != 0u8
+    } else if spec.entry_req == 2u8 {
+        return g.save.slots[sidx].inventory_slots[15u64] == ITEM_MEGATON_HAMMER
+            || (g.save.slots[sidx].overworld_flags[2u64] & OW2_DMC_FAIRY_BOULDER) != 0u8
+    } else if spec.entry_req == 1u8 {
+        let has_explosive = g.save.slots[sidx].inventory_slots[2u64] == ITEM_BOMB
+            || g.save.slots[sidx].inventory_slots[8u64] == ITEM_BOMBCHU
+            || g.save.slots[sidx].inventory_slots[15u64] == ITEM_MEGATON_HAMMER
+        let cleared = if fairy_id == 0u8 {
+            (g.save.slots[sidx].overworld_flags[2u64] & OW2_DMT_FAIRY_WALL) != 0u8
+        } else if fairy_id == 1u8 {
+            (g.save.slots[sidx].overworld_flags[1u64] & OW1_CASTLE_FAIRY_BOULDER) != 0u8
+        } else if fairy_id == 2u8 {
+            (g.save.slots[sidx].overworld_flags[3u64] & OW3_ZORA_FOUNTAIN_FAIRY) != 0u8
+        } else if fairy_id == 4u8 {
+            (g.save.slots[sidx].overworld_flags[4u64] & OW4_COLOSSUS_FAIRY_WALL) != 0u8
+        } else {
+            false
+        }
+        return has_explosive || cleared
+    }
+    true
+}
+
+// All 6 Free (0 Rupees!) N64 Great Fairy Fountains
+pub fn world_visit_great_fairy(mut g: GameState, fairy_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if !world_great_fairy_accessible(g, fairy_id) {
+        return false
+    }
+    let spec = GREAT_FAIRIES[fairy_id.to_u64()]
+    // Record permanent entrance wall/boulder cleared flags once entered
+    if spec.entry_req == 3u8 {
+        g.save.slots[sidx].overworld_flags[1u64] |= OW1_GANON_FAIRY_PILLAR
+    } else if spec.entry_req == 2u8 {
+        g.save.slots[sidx].overworld_flags[2u64] |= OW2_DMC_FAIRY_BOULDER
+    } else if spec.entry_req == 1u8 {
+        if fairy_id == 0u8 {
+            g.save.slots[sidx].overworld_flags[2u64] |= OW2_DMT_FAIRY_WALL
+        } else if fairy_id == 1u8 {
+            g.save.slots[sidx].overworld_flags[1u64] |= OW1_CASTLE_FAIRY_BOULDER
+        } else if fairy_id == 2u8 {
+            g.save.slots[sidx].overworld_flags[3u64] |= OW3_ZORA_FOUNTAIN_FAIRY
+        } else if fairy_id == 4u8 {
+            g.save.slots[sidx].overworld_flags[4u64] |= OW4_COLOSSUS_FAIRY_WALL
+        }
+    }
+
+    // Strictly 0 Rupees cost!
+    let bit = 1u8 << fairy_id
+    let first_visit = (g.save.slots[sidx].milestone_bits[1u64] & bit) == 0u8
+    if first_visit {
+        g.save.slots[sidx].milestone_bits[1u64] |= bit
+        if fairy_id == 0u8 {
+            // DMT Peak: Magic Meter (48) + Enhanced Spin Attack
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_MAGIC_UNLOCKED
+            if g.save.slots[sidx].max_magic < MAGIC_SINGLE {
+                g.save.slots[sidx].max_magic = MAGIC_SINGLE
+            }
+        } else if fairy_id == 1u8 {
+            // Hyrule Castle: Din's Fire
+            g.save.slots[sidx].inventory_slots[5u64] = ITEM_DINS_FIRE
+        } else if fairy_id == 2u8 {
+            // Zora's Fountain: Farore's Wind
+            g.save.slots[sidx].inventory_slots[11u64] = ITEM_FARORES_WIND
+        } else if fairy_id == 3u8 {
+            // Death Mountain Crater: Double Magic Meter (96)
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_MAGIC_UNLOCKED | SLOT_FLAG_DOUBLE_MAGIC
+            g.save.slots[sidx].max_magic = MAGIC_DOUBLE
+        } else if fairy_id == 4u8 {
+            // Desert Colossus: Nayru's Love
+            g.save.slots[sidx].inventory_slots[17u64] = ITEM_NAYRUS_LOVE
+        } else {
+            // Outside Ganon's Castle: Double Defense
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_DOUBLE_DEFENSE
+        }
+        world_mark_progress_dirty(mut g)
+    }
+
+    // Always restore 100% HP & 100% Magic on every visit (including revisits!)
+    g.save.slots[sidx].hp_sixteenths = g.save.slots[sidx].max_hp_sixteenths
+    g.save.slots[sidx].magic = g.save.slots[sidx].max_magic
+    audio_trigger_sfx(mut g.audio, 1318.51f32, 7200u32, 0.24f32)
+    true
+}
+
+// Collectibles & Sidequests (36 Heart Pieces, 100 Gold Skulltulas, 10 Magic Beans, 10 Big Poes, Mask & Biggoron Trades)
+
+pub fn world_collect_heart_piece(mut g: GameState, hp_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || hp_id >= 36u8 {
+        return false
+    }
+    let byte_i = (hp_id >> 3u8).to_u64()
+    let mask = 1u8 << (hp_id & 7u8)
+    if (g.save.slots[sidx].heart_piece_bits[byte_i] & mask) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].heart_piece_bits[byte_i] |= mask
+    g.save.slots[sidx].heart_pieces_partial += 1u8
+    if g.save.slots[sidx].heart_pieces_partial >= 4u8 {
+        g.save.slots[sidx].heart_pieces_partial = 0u8
+        if g.save.slots[sidx].max_hp_sixteenths + HP_PER_HEART <= MAX_HP_SIXTEENTHS {
+            g.save.slots[sidx].max_hp_sixteenths += HP_PER_HEART
+        } else {
+            g.save.slots[sidx].max_hp_sixteenths = MAX_HP_SIXTEENTHS
+        }
+        g.save.slots[sidx].hp_sixteenths = g.save.slots[sidx].max_hp_sixteenths
+    }
+    world_mark_progress_dirty(mut g)
+    audio_trigger_sfx(mut g.audio, 1046.5f32, 4200u32, 0.20f32)
+    true
+}
+
+pub fn world_collect_gold_skulltula(mut g: GameState, gs_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || gs_id >= 100u8 {
+        return false
+    }
+    let byte_i = (gs_id >> 3u8).to_u64()
+    let mask = 1u8 << (gs_id & 7u8)
+    if (g.save.slots[sidx].skulltula_bits[byte_i] & mask) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].skulltula_bits[byte_i] |= mask
+    if g.save.slots[sidx].skulltula_tokens < 100u16 {
+        g.save.slots[sidx].skulltula_tokens += 1u16
+    }
+    world_mark_progress_dirty(mut g)
+    audio_trigger_sfx(mut g.audio, 1174.66f32, 3600u32, 0.20f32)
+    true
+}
+
+// House of Skulltula 6 Reward Tiers (10/20/30/40/50/100 tokens -> milestone_bits[7] b0..5)
+pub fn world_claim_skulltula_reward(mut g: GameState, tier: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || tier >= 6u8 {
+        return false
+    }
+    let reqs = [10u16, 20u16, 30u16, 40u16, 50u16, 100u16]
+    let req = reqs[tier.to_u64()]
+    if g.save.slots[sidx].skulltula_tokens < req {
+        return false
+    }
+    let bit = 1u8 << tier
+    // Tier 5 (100 GS) grants infinite 200R repeatable reward; tiers 0..4 are one-time
+    if tier < 5u8 && (g.save.slots[sidx].milestone_bits[7u64] & bit) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].milestone_bits[7u64] |= bit
+    if tier == 0u8 {
+        // 10 GS -> Adult's Wallet (200R)
+        let cur_w = (g.save.slots[sidx].upgrades_packed >> 8u16) & 3u16
+        if cur_w < 1u16 {
+            g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x0300u16 ^ 0xFFFFu16)) | (1u16 << 8u16)
+        }
+    } else if tier == 1u8 {
+        // 20 GS -> Stone of Agony
+        g.save.slots[sidx].quest_misc |= QUEST_STONE_OF_AGONY
+    } else if tier == 2u8 {
+        // 30 GS -> Giant's Wallet (500R)
+        g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x0300u16 ^ 0xFFFFu16)) | (2u16 << 8u16)
+    } else if tier == 3u8 {
+        // 40 GS -> 10 Bombchus
+        g.save.slots[sidx].inventory_slots[8u64] = ITEM_BOMBCHU
+        let cur = g.save.slots[sidx].ammo[5u64].to_u16() + 10u16
+        g.save.slots[sidx].ammo[5u64] = if cur > 50u16 { 50u8 } else { cur.to_u8() }
+    } else if tier == 4u8 {
+        // 50 GS -> Piece of Heart #35
+        let _ = world_collect_heart_piece(mut g, 35u8)
+    } else {
+        // 100 GS -> Repeatable Huge Rupee (200R)
+        world_add_rupees(mut g, 200u16)
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Magic Beans (10R..100R progressive pricing, 10 max; 10 soft soil spots)
+pub fn world_buy_magic_bean(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.save.slots[sidx].era != ERA_CHILD {
+        return false
+    }
+    let bought = g.save.slots[sidx].magic_beans_bought
+    if bought >= 10u8 {
+        return false
+    }
+    let price = (bought.to_u16() + 1u16) * 10u16
+    if g.save.slots[sidx].rupees < price {
+        return false
+    }
+    g.save.slots[sidx].rupees -= price
+    g.save.slots[sidx].magic_beans_bought += 1u8
+    g.save.slots[sidx].inventory_slots[14u64] = ITEM_MAGIC_BEANS
+    if g.save.slots[sidx].ammo[6u64] < 10u8 {
+        g.save.slots[sidx].ammo[6u64] += 1u8
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+pub fn world_plant_magic_bean(mut g: GameState, spot_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || spot_id >= 10u8 || g.save.slots[sidx].era != ERA_CHILD {
+        return false
+    }
+    if g.save.slots[sidx].ammo[6u64] == 0u8 {
+        return false
+    }
+    let byte_i = 2u64 + (spot_id >> 3u8).to_u64()
+    let mask = 1u8 << (spot_id & 7u8)
+    if (g.save.slots[sidx].milestone_bits[byte_i] & mask) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].ammo[6u64] -= 1u8
+    g.save.slots[sidx].milestone_bits[byte_i] |= mask
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Adult Hyrule Field 10 Big Poes (ONLY spawn/catchable while mounted on Epona!)
+pub fn world_catch_big_poe(mut g: GameState, poe_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || poe_id >= 10u8 {
+        return false
+    }
+    if g.zone_id != ZONE_HYRULE_FIELD || g.save.slots[sidx].era != ERA_ADULT || !g.player.on_epona {
+        return false
+    }
+    let byte_i = 4u64 + (poe_id >> 3u8).to_u64()
+    let mask = 1u8 << (poe_id & 7u8)
+    if (g.save.slots[sidx].milestone_bits[byte_i] & mask) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].milestone_bits[byte_i] |= mask
+    if g.save.slots[sidx].big_poe_count < 10u8 {
+        g.save.slots[sidx].big_poe_count += 1u8
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Decoupled Child Mask Trade Sequence (story_flags[4]: 0..9; ZERO Poacher's Saw / Deku Nut conflict!)
+pub fn world_advance_mask_trade(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.save.slots[sidx].era != ERA_CHILD {
+        return false
+    }
+    let st = g.save.slots[sidx].story_flags[4u64]
+    if st >= 9u8 {
+        return false
+    }
+    let next = st + 1u8
+    g.save.slots[sidx].story_flags[4u64] = next
+    if next == 1u8 {
+        g.save.slots[sidx].equipped_mask_id = MASK_KEATON
+    } else if next == 3u8 {
+        g.save.slots[sidx].equipped_mask_id = MASK_SKULL
+    } else if next == 5u8 {
+        g.save.slots[sidx].equipped_mask_id = MASK_SPOOKY
+    } else if next == 7u8 {
+        g.save.slots[sidx].equipped_mask_id = MASK_BUNNY_HOOD
+    } else if next == 9u8 {
+        g.save.slots[sidx].equipped_mask_id = MASK_OF_TRUTH
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Adult Biggoron 11-Step Trade Sequence (story_flags[5]: 0..12, story_flags[6]: 3-day half-day counter)
+pub fn world_advance_biggoron_trade(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.save.slots[sidx].era != ERA_ADULT {
+        return false
+    }
+    let st = g.save.slots[sidx].story_flags[5u64]
+    if st >= 12u8 {
+        return false
+    }
+    // Step 11 -> 12 (Claim Check -> Biggoron's Sword) strictly requires 3 full days (6 half-day transitions)!
+    if st == 11u8 && g.save.slots[sidx].story_flags[6u64] < 6u8 {
+        return false
+    }
+    let next = st + 1u8
+    g.save.slots[sidx].story_flags[5u64] = next
+    if next <= 11u8 {
+        g.save.slots[sidx].inventory_slots[23u64] = (ITEM_POCKET_EGG.to_u16() + (next - 1u8).to_u16()).to_u8()
+    }
+    if next == 4u8 || next == 9u8 || next == 10u8 {
+        // Timed steps: Odd Mushroom (3:00), Eyeball Frog (3:00), Eye Drops (4:00)
+        g.world.biggoron_trade_timer = if next == 10u8 { 14400u16 } else { 10800u16 }
+    } else {
+        g.world.biggoron_trade_timer = 0u16
+    }
+    if next == 12u8 {
+        g.save.slots[sidx].swords_owned |= SWORD_BIGGORON_BIT
+        g.save.slots[sidx].slot_flags |= SLOT_FLAG_BIGGORON_PERM
+        g.save.slots[sidx].slot_flags &= SLOT_FLAG_KNIFE_BROKEN ^ 0xFFFF_FFFFu32
+        g.save.slots[sidx].giants_knife_durability = 8u8
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Warping with timed Biggoron trade items (Mushroom=4, Frog=9, Eye Drops=10) spoils them cleanly!
+pub fn world_spoil_timed_trade_on_warp(mut g: GameState) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    let st = g.save.slots[sidx].story_flags[5u64]
+    if st == 4u8 || st == 9u8 {
+        g.save.slots[sidx].story_flags[5u64] = st - 1u8
+        g.save.slots[sidx].inventory_slots[23u64] = (ITEM_POCKET_EGG.to_u16() + (st - 2u8).to_u16()).to_u8()
+        g.world.biggoron_trade_timer = 0u16
+    } else if st == 10u8 {
+        // Eye Drops (10) spoil cleanly back to non-timed Prescription (8), NOT timed Eyeball Frog (9)!
+        g.save.slots[sidx].story_flags[5u64] = 8u8
+        g.save.slots[sidx].inventory_slots[23u64] = ITEM_PRESCRIPTION
+        g.world.biggoron_trade_timer = 0u16
+    }
+}
+
+// Scarecrow Bonooru Custom 8-Note Song Validator (rejects out-of-range, 8 identical notes & all 12 canonical songs!)
+pub fn world_validate_scarecrow_song(notes: [u8; 8]) -> bool {
+    let first = notes[0u64]
+    let all_same = true
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if notes[i] > 4u8 {
+            return false
+        }
+        if notes[i] != first {
+            all_same = false
+        }
+        i += 1u64
+    }
+    if all_same {
+        return false
+    }
+    // Reject if any of the 12 canonical songs appears as a contiguous sub-sequence
+    let s: u64 = 0u64
+    while s < CANONICAL_SONGS.len() {
+        let pat = CANONICAL_SONGS[s]
+        let plen = pat.len.to_u64()
+        let start: u64 = 0u64
+        while start + plen <= 8u64 {
+            let matched = true
+            let k: u64 = 0u64
+            while k < plen {
+                if notes[start + k] != pat.notes[k] {
+                    matched = false
+                }
+                k += 1u64
+            }
+            if matched {
+                return false
+            }
+            start += 1u64
+        }
+        s += 1u64
+    }
+    true
+}
+
+pub fn world_register_scarecrow_song(mut g: GameState, notes: [u8; 8]) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || !world_validate_scarecrow_song(notes) {
+        return false
+    }
+    if g.save.slots[sidx].era == ERA_CHILD {
+        g.save.slots[sidx].scarecrow_notes = notes
+        g.save.slots[sidx].scarecrow_len = 8u8
+        g.save.slots[sidx].story_flags[3u64] |= ST3_SCARECROW_CHILD_TAUGHT
+    } else {
+        // Validate Adult preconditions & melody match BEFORE mutating SRAM!
+        if (g.save.slots[sidx].story_flags[3u64] & ST3_SCARECROW_CHILD_TAUGHT) == 0u8 {
+            return false
+        }
+        if g.save.slots[sidx].scarecrow_len != 8u8 {
+            return false
+        }
+        let i: u64 = 0u64
+        while i < 8u64 {
+            if g.save.slots[sidx].scarecrow_notes[i] != notes[i] {
+                return false
+            }
+            i += 1u64
+        }
+        g.save.slots[sidx].slot_flags |= SLOT_FLAG_SCARECROW_REG
+        g.save.slots[sidx].songs_mask |= SONG_BIT_SCARECROW
+    }
+    world_mark_progress_dirty(mut g)
+    true
+}
+
+// Lake Hylia Sunrise Dawn Fire Arrows Shot (Adult + Lake Refilled + Warp Island + Dawn Window + Fairy Bow!)
+pub fn world_try_shoot_lake_sunrise_fire_arrows(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return false
+    }
+    if g.zone_id != ZONE_LAKE_HYLIA || g.save.slots[sidx].era != ERA_ADULT {
+        return false
+    }
+    if (g.save.slots[sidx].medallions & MED_WATER) == 0u8 {
+        return false
+    }
+    if g.save.slots[sidx].inventory_slots[3u64] != ITEM_FAIRY_BOW {
+        return false
+    }
+    let dt = g.save.slots[sidx].day_time
+    if dt < DAWN_FIRE_ARROW_MIN || dt > DAWN_FIRE_ARROW_MAX {
+        return false
+    }
+    let (_, _, sflags, _) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+    if (sflags & SURF_DAWN_PEDESTAL) == 0u8 {
+        return false
+    }
+    g.save.slots[sidx].inventory_slots[4u64] = ITEM_FIRE_ARROW
+    g.save.slots[sidx].overworld_flags[3u64] |= OW3_LAKE_FIRE_ARROWS
+    world_mark_progress_dirty(mut g)
+    audio_trigger_sfx(mut g.audio, 1318.51f32, 6400u32, 0.22f32)
+    true
+}
+
+// Hyrule Castle Child Stealth Guard Eject (clean non-softlock eject to Castle Exterior entry!)
+pub fn world_trigger_castle_guard_spot(mut g: GameState) {
+    if g.zone_id != ZONE_HYRULE_CASTLE_EXTERIOR || world_active_era(g) != ERA_CHILD {
+        return
+    }
+    if g.world.castle_spotted_count < 255u8 {
+        g.world.castle_spotted_count += 1u8
+    }
+    g.world.guard_alert_frames = 30u16
+    let (pos, yaw) = world_lookup_entrance(ZONE_HYRULE_CASTLE_EXTERIOR, 0u8)
+    g.player.pos = pos
+    g.player.yaw = yaw
+    g.player.vel = Vec3.zero()
+    g.player.haptic_pulse = true
+    audio_trigger_sfx(mut g.audio, 220.0f32, 4800u32, 0.22f32)
+}
+
+// Gerudo's Fortress Patrol Capture -> Rooftop Jail (non-softlock with climbable escape grate!)
+pub fn world_trigger_gerudo_patrol_capture(mut g: GameState) {
+    if g.zone_id != ZONE_GERUDOS_FORTRESS || world_active_era(g) != ERA_ADULT {
+        return
+    }
+    g.world.gerudo_jailed = true
+    g.world.guard_alert_frames = 30u16
+    let (pos, yaw) = world_lookup_entrance(ZONE_GERUDOS_FORTRESS, 3u8)
+    g.player.pos = pos
+    g.player.yaw = yaw
+    g.player.vel = Vec3.zero()
+    g.player.haptic_pulse = true
+    audio_trigger_sfx(mut g.audio, 260.0f32, 4800u32, 0.22f32)
+}
+
+// Gerudo's Fortress Carpenter Rescue (4 Carpenters + 4 Keys -> Gerudo Membership Card + Bridge Repaired!)
+pub fn world_rescue_gerudo_carpenter(mut g: GameState, carp_id: u8) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || carp_id >= 4u8 || g.save.slots[sidx].era != ERA_ADULT {
+        return false
+    }
+    let key_bit = 1u8 << (4u8 + carp_id)
+    let carp_bit = 1u8 << carp_id
+    if (g.save.slots[sidx].milestone_bits[6u64] & carp_bit) != 0u8 {
+        return false
+    }
+    g.save.slots[sidx].overworld_flags[3u64] |= key_bit
+    g.save.slots[sidx].milestone_bits[6u64] |= carp_bit
+    if (g.save.slots[sidx].milestone_bits[6u64] & 0x0Fu8) == 0x0Fu8 {
+        g.save.slots[sidx].quest_misc |= QUEST_GERUDO_CARD
+        g.save.slots[sidx].slot_flags |= SLOT_FLAG_GERUDO_BRIDGE_FIXED
+        g.save.slots[sidx].story_flags[3u64] |= ST3_GERUDO_CARD_EARNED
+    }
+    world_mark_progress_dirty(mut g)
+    world_sync_loaded_zone(mut g)
+    true
+}
+
+// Rainbow Bridge Trigger (Adult Ganon's Castle Exterior: Shadow + Spirit Medallions + Light Arrows!)
+pub fn world_try_trigger_rainbow_bridge(mut g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.zone_id != ZONE_HYRULE_CASTLE_EXTERIOR || g.save.slots[sidx].era != ERA_ADULT {
+        return false
+    }
+    if (g.save.slots[sidx].medallions & (MED_SHADOW | MED_SPIRIT)) != (MED_SHADOW | MED_SPIRIT) {
+        return false
+    }
+    if g.save.slots[sidx].inventory_slots[16u64] != ITEM_LIGHT_ARROW {
+        return false
+    }
+    g.save.slots[sidx].slot_flags |= SLOT_FLAG_RAINBOW_BRIDGE
+    world_mark_progress_dirty(mut g)
+    world_sync_loaded_zone(mut g)
+    audio_trigger_sfx(mut g.audio, 1318.51f32, 7200u32, 0.24f32)
+    true
+}
+
+// World-Level Effects when Ocarina Songs Are Played Live (called from flow_step_ocarina)
+pub fn world_on_song_played(mut g: GameState, song_bit: u16) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    let era = g.save.slots[sidx].era
+
+    if song_bit == SONG_BIT_LULLABY {
+        // Great Fairy Fountains (check nearby fairy crest in current zone)
+        let f: u8 = 0u8
+        while f < 6u8 {
+            let sp = GREAT_FAIRIES[f.to_u64()]
+            if sp.zone_id.to_u16() == g.zone_id && world_era_matches(sp.era_mask, era) {
+                let fx = sp.x_dm.to_f32() * 0.1f32
+                let fz = sp.z_dm.to_f32() * 0.1f32
+                let dx = g.player.pos.x - fx
+                let dz = g.player.pos.z - fz
+                if dx * dx + dz * dz <= 36.0f32 {
+                    let _ = world_visit_great_fairy(mut g, f)
+                }
+            }
+            f += 1u8
+        }
+        // Zora's River Waterfall parting
+        if g.zone_id == ZONE_ZORAS_RIVER {
+            g.save.slots[sidx].overworld_flags[3u64] |= OW3_ZORA_WATERFALL_PARTED
+            world_mark_progress_dirty(mut g)
+        }
+        // Royal Family Tomb -> Sun's Song
+        if g.zone_id == ZONE_KAKARIKO_GRAVEYARD && era == ERA_CHILD {
+            g.save.slots[sidx].overworld_flags[2u64] |= OW2_ROYAL_TOMB_OPEN
+            g.save.slots[sidx].story_flags[2u64] |= ST2_SUNS_SONG_LEARNED
+            g.save.slots[sidx].songs_mask |= SONG_BIT_SUN
+            world_mark_progress_dirty(mut g)
+        }
+        // Goron City Darunia's Chamber door
+        if g.zone_id == ZONE_GORON_CITY {
+            g.save.slots[sidx].overworld_flags[2u64] |= OW2_GORON_DARUNIA_DOOR
+            world_mark_progress_dirty(mut g)
+        }
+    } else if song_bit == SONG_BIT_EPONA {
+        let _ = epona_try_summon(mut g)
+    } else if song_bit == SONG_BIT_SARIA {
+        // Adult Mido in Lost Woods moves aside!
+        if g.zone_id == ZONE_LOST_WOODS && era == ERA_ADULT {
+            g.save.slots[sidx].story_flags[0u64] |= ST0_ADULT_MIDO_MOVED
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+        }
+        // Child Darunia dances -> Goron's Bracelet (Strength = 1)!
+        if g.zone_id == ZONE_GORON_CITY && era == ERA_CHILD {
+            g.save.slots[sidx].story_flags[2u64] |= ST2_DARUNIA_BRACELET
+            let cur_str = (g.save.slots[sidx].upgrades_packed >> 4u16) & 3u16
+            if cur_str < 1u16 {
+                g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x0030u16 ^ 0xFFFFu16)) | (1u16 << 4u16)
+            }
+            world_mark_progress_dirty(mut g)
+        }
+        // Lost Woods LW_8 Single Skull Kid -> Heart Piece #1!
+        if g.zone_id == ZONE_LOST_WOODS && g.world.lw_room == 8u8 && era == ERA_CHILD {
+            g.save.slots[sidx].overworld_flags[0u64] |= OW0_LW_SKULL_KID_SONG
+            let _ = world_collect_heart_piece(mut g, 1u8)
+        }
+    } else if song_bit == SONG_BIT_SUN {
+        // Advance Claim Check half-day counter & hatch Weird Egg on Dawn!
+        if g.save.slots[sidx].story_flags[5u64] == 11u8 && g.save.slots[sidx].story_flags[6u64] < 6u8 {
+            g.save.slots[sidx].story_flags[6u64] += 1u8
+        }
+        if g.save.slots[sidx].is_night == 0u8
+            && (g.save.slots[sidx].story_flags[1u64] & ST1_MALON_WEIRD_EGG) != 0u8
+            && (g.save.slots[sidx].story_flags[1u64] & ST1_WEIRD_EGG_HATCHED) == 0u8 {
+            g.save.slots[sidx].story_flags[1u64] |= ST1_WEIRD_EGG_HATCHED
+            g.save.slots[sidx].inventory_slots[22u64] = ITEM_CUCCO
+        }
+        world_sync_loaded_zone(mut g)
+    } else if song_bit == SONG_BIT_TIME {
+        let _ = world_try_open_door_of_time(mut g)
+    } else if song_bit == SONG_BIT_STORMS {
+        // Child Windmill Paradox -> drains Kakariko Well!
+        if g.zone_id == ZONE_KAKARIKO_VILLAGE && era == ERA_CHILD {
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_WELL_DRAINED
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+        }
+        if g.zone_id == ZONE_DESERT_COLOSSUS {
+            g.save.slots[sidx].overworld_flags[4u64] |= OW4_COLOSSUS_OASIS_FILLED
+            world_mark_progress_dirty(mut g)
+        }
+        if !ZoneId.from_u16(g.zone_id).is_indoor() {
+            g.save.slots[sidx].weather = 1u8
+        }
+    }
+    if ZoneId.from_u16(g.zone_id).is_dungeon() {
+        let _ = dungeon_on_song_played(mut g, song_bit)
+    }
+}
+
+// Live Object / NPC / Chest / Story Interaction Dispatcher (called when player presses A on a RuntimeWorldObj)
+pub fn world_interact_obj(mut g: GameState, obj_idx: u64) -> bool {
+    if obj_idx >= g.world_objs.len() {
+        return false
+    }
+    let obj = g.world_objs[obj_idx]
+    if !obj.active {
+        return false
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return false
+    }
+    let era = g.save.slots[sidx].era
+
+    // Preserve O1 Kokiri courtyard anchor dialogue cleanly
+    if obj.obj_id >= 100u16 && obj.obj_id <= 102u16 {
+        enter_dialogue(mut g, 10u16, 15u16)
+        return true
+    }
+
+    if obj.obj_kind == OBJ_DUNGEON_DOOR || obj.obj_kind == OBJ_DUNGEON_CHEST || obj.obj_kind == OBJ_DUNGEON_SWITCH {
+        return dungeon_interact_obj(mut g, obj)
+    }
+    if obj.obj_kind == OBJ_DOOR_OF_TIME {
+        return world_try_open_door_of_time(mut g)
+    }
+    if obj.obj_kind == OBJ_PEDESTAL_TIME {
+        return world_try_pedestal_time_travel(mut g)
+    }
+    if obj.obj_kind == OBJ_GREAT_FAIRY {
+        return world_visit_great_fairy(mut g, obj.param.to_u8())
+    }
+    if obj.obj_kind == OBJ_HEART_PIECE {
+        return world_collect_heart_piece(mut g, obj.param.to_u8())
+    }
+    if obj.obj_kind == OBJ_GOLD_SKULLTULA {
+        return world_collect_gold_skulltula(mut g, obj.param.to_u8())
+    }
+    if obj.obj_kind == OBJ_SOFT_SOIL {
+        return world_plant_magic_bean(mut g, obj.param.to_u8())
+    }
+    if obj.obj_kind == OBJ_CARPENTER_CELL {
+        return world_rescue_gerudo_carpenter(mut g, obj.param.to_u8())
+    }
+
+    // Specific Regional Story & Shop Interactions by obj_id
+    if obj.obj_id == 1u16 {
+        // Kokiri Sword Chest
+        g.save.slots[sidx].swords_owned |= SWORD_KOKIRI_BIT
+        if g.save.slots[sidx].equipped_gear[0u64] == 0u8 {
+            g.save.slots[sidx].equipped_gear[0u64] = 1u8
+        }
+        g.save.slots[sidx].overworld_flags[0u64] |= OW0_KOKIRI_SWORD_CHEST
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 2u16 {
+        // Kokiri Shop Deku Shield (40R)
+        if g.save.slots[sidx].rupees >= 40u16 && (g.save.slots[sidx].shields_owned & SHIELD_DEKU_BIT) == 0u8 {
+            g.save.slots[sidx].rupees -= 40u16
+            g.save.slots[sidx].shields_owned |= SHIELD_DEKU_BIT
+            if g.save.slots[sidx].equipped_gear[1u64] == 0u8 {
+                g.save.slots[sidx].equipped_gear[1u64] = 1u8
+            }
+            g.save.slots[sidx].overworld_flags[1u64] |= OW1_KOKIRI_DEKU_BOUGHT
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 3u16 {
+        // Mido Gate (strictly requires Kokiri Sword + Deku Shield!)
+        if (g.save.slots[sidx].swords_owned & SWORD_KOKIRI_BIT) != 0u8
+            && (g.save.slots[sidx].shields_owned & SHIELD_DEKU_BIT) != 0u8 {
+            g.save.slots[sidx].story_flags[0u64] |= ST0_MIDO_DEKU_GATE
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 4u16 {
+        // Saria West Bridge -> Fairy Ocarina post-Kokiri's Emerald
+        if (g.save.slots[sidx].spiritual_stones & STONE_EMERALD) != 0u8 {
+            g.save.slots[sidx].story_flags[0u64] |= ST0_SARIA_FAIRY_OCARINA
+            if g.save.slots[sidx].inventory_slots[7u64] == ITEM_EMPTY {
+                g.save.slots[sidx].inventory_slots[7u64] = ITEM_FAIRY_OCARINA
+            }
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 5u16 {
+        // Adult Deku Tree Sprout post-Forest Medallion
+        if (g.save.slots[sidx].medallions & MED_FOREST) != 0u8 {
+            g.save.slots[sidx].story_flags[0u64] |= ST0_DEKU_SPROUT_SEEN
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 10u16 {
+        // Child Saria in SFM -> Saria's Song (strictly post-Zelda's Letter!)
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_ZELDA_LETTER_LULLABY) != 0u8 {
+            g.save.slots[sidx].story_flags[0u64] |= ST0_SARIA_MEADOW_SONG
+            g.save.slots[sidx].songs_mask |= SONG_BIT_SARIA
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 20u16 {
+        // Child Malon at Lon Lon Ranch -> Epona's Song (post-Talon woken!)
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_TALON_WOKEN) != 0u8 {
+            g.save.slots[sidx].story_flags[1u64] |= ST1_MALON_EPONA_SONG
+            g.save.slots[sidx].songs_mask |= SONG_BIT_EPONA
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 21u16 {
+        // Talon Super Cuccos -> Bottle #2
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_TALON_WOKEN) != 0u8 {
+            g.save.slots[sidx].story_flags[7u64] |= ST7_SUPER_CUCCOS
+            return world_grant_bottle(mut g, 0x20u8, ITEM_BOTTLE_EMPTY)
+        }
+        return false
+    } else if obj.obj_id == 22u16 {
+        // Adult Ingo (10R ride -> 50R Race 1 -> 50R Race 2 locks gate for Epona fence jump!)
+        let st7 = g.save.slots[sidx].story_flags[7u64]
+        let st1 = g.save.slots[sidx].story_flags[1u64]
+        if (st7 & ST7_INGO_PAID_10R) == 0u8 {
+            if g.save.slots[sidx].rupees < 10u16 {
+                return false
+            }
+            g.save.slots[sidx].rupees -= 10u16
+            g.save.slots[sidx].story_flags[7u64] |= ST7_INGO_PAID_10R
+            world_mark_progress_dirty(mut g)
+            return true
+        } else if (st1 & ST1_INGO_RACE1_WON) == 0u8 {
+            if g.save.slots[sidx].rupees < 50u16 {
+                return false
+            }
+            g.save.slots[sidx].rupees -= 50u16
+            g.save.slots[sidx].story_flags[1u64] |= ST1_INGO_RACE1_WON
+            world_mark_progress_dirty(mut g)
+            return true
+        } else if (st1 & ST1_INGO_RACE2_LOCKED) == 0u8 {
+            if g.save.slots[sidx].rupees < 50u16 {
+                return false
+            }
+            g.save.slots[sidx].rupees -= 50u16
+            g.save.slots[sidx].story_flags[1u64] |= ST1_INGO_RACE2_LOCKED
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 25u16 {
+        // Market Bazaar Hylian Shield (80R, 40R w/ discount)
+        let price = if (g.save.slots[sidx].overworld_flags[1u64] & OW1_MARKET_HYLIAN_DISCOUNT) != 0u8 { 40u16 } else { 80u16 }
+        if g.save.slots[sidx].rupees >= price {
+            g.save.slots[sidx].rupees -= price
+            g.save.slots[sidx].shields_owned |= SHIELD_HYLIAN_BIT
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 26u16 {
+        // Happy Mask Shop
+        return world_advance_mask_trade(mut g)
+    } else if obj.obj_id == 28u16 {
+        // Adult Poe Collector (10 Big Poes -> Bottle #4!)
+        if g.save.slots[sidx].big_poe_count >= 10u8 {
+            return world_grant_bottle(mut g, 0x80u8, ITEM_BOTTLE_EMPTY)
+        }
+        return false
+    } else if obj.obj_id == 35u16 {
+        // Child Malon at Castle -> Weird Egg
+        g.save.slots[sidx].story_flags[1u64] |= ST1_MALON_WEIRD_EGG
+        g.save.slots[sidx].inventory_slots[22u64] = ITEM_WEIRD_EGG
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 36u16 {
+        // Sleeping Talon at Castle -> requires hatched Cucco!
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_WEIRD_EGG_HATCHED) != 0u8 {
+            g.save.slots[sidx].story_flags[1u64] |= ST1_TALON_WOKEN
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 37u16 {
+        // Courtyard Zelda & Impa -> Zelda's Letter + Zelda's Lullaby (requires Talon woken!)
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_TALON_WOKEN) != 0u8 {
+            g.save.slots[sidx].story_flags[1u64] |= ST1_ZELDA_LETTER_LULLABY
+            g.save.slots[sidx].inventory_slots[22u64] = ITEM_ZELDAS_LETTER
+            g.save.slots[sidx].songs_mask |= SONG_BIT_LULLABY
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 40u16 {
+        // Adult Rainbow Bridge Trigger
+        return world_try_trigger_rainbow_bridge(mut g)
+    } else if obj.obj_id == 42u16 {
+        // Anju Cucco Roundup -> Bottle #1
+        return world_grant_bottle(mut g, 0x10u8, ITEM_BOTTLE_EMPTY)
+    } else if obj.obj_id == 44u16 {
+        // Kakariko DMT Gate Guard (strictly requires Zelda's Letter!)
+        if (g.save.slots[sidx].story_flags[1u64] & ST1_ZELDA_LETTER_LULLABY) != 0u8 {
+            g.save.slots[sidx].story_flags[2u64] |= ST2_DMT_GATE_OPEN
+            g.save.slots[sidx].overworld_flags[1u64] |= OW1_MARKET_HYLIAN_DISCOUNT
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 45u16 {
+        // Kakariko Windmill Guru-Guru (Adult teaches Song of Storms!)
+        if era == ERA_ADULT {
+            g.save.slots[sidx].story_flags[2u64] |= ST2_STORMS_LEARNED
+            g.save.slots[sidx].songs_mask |= SONG_BIT_STORMS
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 49u16 {
+        // Adult Dampe Ghost Race -> Hookshot (+ <60s Heart Piece #10!)
+        g.save.slots[sidx].story_flags[2u64] |= ST2_DAMPE_HOOKSHOT_WON
+        if g.save.slots[sidx].inventory_slots[9u64] == ITEM_EMPTY {
+            g.save.slots[sidx].inventory_slots[9u64] = ITEM_HOOKSHOT
+        }
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 53u16 {
+        // Adult Biggoron Summit Trade
+        return world_advance_biggoron_trade(mut g)
+    } else if obj.obj_id == 54u16 {
+        // DMT Dodongo's Cavern Bomb Flower Boulder (requires Goron's Bracelet Strength >= 1 OR Bombs!)
+        let str_tier = player_effective_strength(era, g.save.slots[sidx].upgrades_packed)
+        if str_tier >= 1u8 || g.save.slots[sidx].inventory_slots[2u64] == ITEM_BOMB {
+            g.save.slots[sidx].overworld_flags[2u64] |= OW2_DMT_DODONGO_BOULDER
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 57u16 {
+        // Adult Rolling Link the Goron -> Free Goron Tunic!
+        g.save.slots[sidx].story_flags[2u64] |= ST2_ADULT_GORON_TUNIC
+        g.save.slots[sidx].tunics_owned |= TUNIC_GORON_BIT
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 62u16 {
+        // Zora's River Magic Bean Salesman
+        return world_buy_magic_bean(mut g)
+    } else if obj.obj_id == 66u16 {
+        // Zora's Domain Diving Game (20R -> Silver Scale!)
+        if g.save.slots[sidx].rupees >= 20u16 {
+            g.save.slots[sidx].rupees -= 20u16
+            g.save.slots[sidx].story_flags[3u64] |= ST3_ZORA_DIVING_WON
+            let cur_sc = (g.save.slots[sidx].upgrades_packed >> 6u16) & 3u16
+            if cur_sc < 1u16 {
+                g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x00C0u16 ^ 0xFFFFu16)) | (1u16 << 6u16)
+            }
+            world_mark_progress_dirty(mut g)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 67u16 {
+        // King Zora (Child: Ruto's Letter -> moves aside; Adult: Blue Fire -> thaws + Zora Tunic, Domain stays frozen!)
+        if era == ERA_CHILD {
+            let has_letter = false
+            let b: u64 = 18u64
+            while b <= 21u64 {
+                if !has_letter && g.save.slots[sidx].inventory_slots[b] == ITEM_BOTTLE_RUTO_LETTER {
+                    has_letter = true
+                    g.save.slots[sidx].inventory_slots[b] = ITEM_BOTTLE_EMPTY
+                }
+                b += 1u64
+            }
+            if !has_letter {
+                return false
+            }
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_KING_ZORA_MOVED
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        } else {
+            let has_bf = false
+            let b: u64 = 18u64
+            while b <= 21u64 {
+                if !has_bf && g.save.slots[sidx].inventory_slots[b] == ITEM_BOTTLE_BLUE_FIRE {
+                    has_bf = true
+                    g.save.slots[sidx].inventory_slots[b] = ITEM_BOTTLE_EMPTY
+                }
+                b += 1u64
+            }
+            if !has_bf {
+                return false
+            }
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_KING_ZORA_THAWED
+            g.save.slots[sidx].tunics_owned |= TUNIC_ZORA_BIT
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            return true
+        }
+    } else if obj.obj_id == 68u16 {
+        // Child Jabu-Jabu Fish offering (consumes strictly ONE Fish bottle!)
+        let has_fish = false
+        let b: u64 = 18u64
+        while b <= 21u64 {
+            if !has_fish && g.save.slots[sidx].inventory_slots[b] == ITEM_BOTTLE_FISH {
+                has_fish = true
+                g.save.slots[sidx].inventory_slots[b] = ITEM_BOTTLE_EMPTY
+            }
+            b += 1u64
+        }
+        if !has_fish {
+            return false
+        }
+        let still_has_fish = false
+        b = 18u64
+        while b <= 21u64 {
+            if g.save.slots[sidx].inventory_slots[b] == ITEM_BOTTLE_FISH {
+                still_has_fish = true
+            }
+            b += 1u64
+        }
+        if !still_has_fish {
+            items_sync_bottle_c_buttons(mut g, ITEM_BOTTLE_FISH, ITEM_BOTTLE_EMPTY)
+        }
+        g.save.slots[sidx].story_flags[3u64] |= ST3_JABU_FED_FISH
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 61u16 || obj.obj_id == 65u16 || obj.obj_id == 74u16 {
+        // Shallow-water Fish scoop spots (Zora's Domain Child, Zora's Fountain Child, Lake Hylia Full)
+        return items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_FISH)
+    } else if obj.obj_id == 83u16 {
+        // Zora's Fountain Fairy Healing Spring scoop spot
+        return items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_FAIRY)
+    } else if obj.obj_id == 7u16 || obj.obj_id == 82u16 {
+        // Kokiri Forest / Kakariko Village Bugs scoop spots
+        return items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_BUGS)
+    } else if obj.obj_id == 24u16 || obj.obj_id == 41u16 {
+        // Market / Kakariko Potion Shop: Red Potion (30R into Empty Bottle)
+        if g.save.slots[sidx].rupees < 30u16 {
+            return false
+        }
+        if !items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_RED_POTION) {
+            return false
+        }
+        g.save.slots[sidx].rupees -= 30u16
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 29u16 || obj.obj_id == 47u16 {
+        // Market / Kakariko Potion Shop: Green Potion (30R into Empty Bottle)
+        if g.save.slots[sidx].rupees < 30u16 {
+            return false
+        }
+        if !items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_GREEN_POTION) {
+            return false
+        }
+        g.save.slots[sidx].rupees -= 30u16
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 32u16 || obj.obj_id == 77u16 {
+        // Market / Kakariko Potion Shop: Blue Potion (100R into Empty Bottle)
+        if g.save.slots[sidx].rupees < 100u16 {
+            return false
+        }
+        if !items_scoop_into_first_empty_bottle(mut g, ITEM_BOTTLE_BLUE_POTION) {
+            return false
+        }
+        g.save.slots[sidx].rupees -= 100u16
+        world_mark_progress_dirty(mut g)
+        return true
+    } else if obj.obj_id == 85u16 {
+        // Goron City Adult Medigoron: Breakable Giant's Knife (200R, 8 hits before breaking!)
+        if era != ERA_ADULT || g.save.slots[sidx].rupees < 200u16 {
+            return false
+        }
+        let sf = g.save.slots[sidx].slot_flags
+        if (sf & SLOT_FLAG_BIGGORON_PERM) != 0u32 {
+            return false
+        }
+        let owns_intact = (g.save.slots[sidx].swords_owned & SWORD_BIGGORON_BIT) != 0u8
+            && (sf & SLOT_FLAG_KNIFE_BROKEN) == 0u32
+        if owns_intact {
+            return false
+        }
+        g.save.slots[sidx].rupees -= 200u16
+        items_grant_sword(mut g, SWORD_BIGGORON_BIT, false)
+        audio_trigger_sfx(mut g.audio, 987.77f32, 3600u32, 0.20f32)
+        return true
+    } else if obj.obj_id == 70u16 {
+        // Lake Hylia Ruto's Letter Bottle #3 (requires Silver Scale dive!)
+        let sc = (g.save.slots[sidx].upgrades_packed >> 6u16) & 3u16
+        if sc < 1u16 {
+            return false
+        }
+        return world_grant_bottle(mut g, 0x40u8, ITEM_BOTTLE_RUTO_LETTER)
+    } else if obj.obj_id == 72u16 {
+        // Lake Hylia Dawn Sunrise Fire Arrows
+        return world_try_shoot_lake_sunrise_fire_arrows(mut g)
+    } else if obj.obj_id == 84u16 {
+        // Haunted Wasteland Poe Guide (requires Lens of Truth active!)
+        if !g.player.lens_active {
+            return false
+        }
+        g.world.poe_guide_stage = 1u16
+        return true
+    } else if obj.obj_id == 94u16 {
+        // Lost Woods LW_2 <-> Goron City 2F Shortcut Boulder (requires Bomb / Bombchu / Hammer / Goron's Bracelet)
+        let str_tier = player_effective_strength(era, g.save.slots[sidx].upgrades_packed)
+        let can_clear = g.save.slots[sidx].inventory_slots[2u64] == ITEM_BOMB
+            || g.save.slots[sidx].inventory_slots[8u64] == ITEM_BOMBCHU
+            || g.save.slots[sidx].inventory_slots[15u64] == ITEM_MEGATON_HAMMER
+            || str_tier >= 1u8
+        if can_clear {
+            g.save.slots[sidx].overworld_flags[0u64] |= OW0_LW_GORON_BOULDER
+            world_mark_progress_dirty(mut g)
+            world_sync_loaded_zone(mut g)
+            audio_trigger_sfx(mut g.audio, 220.0f32, 3200u32, 0.22f32)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 95u16 {
+        // Lost Woods LW_1 Slingshot Target (Child + Fairy Slingshot -> Bullet Bag Upgrade + OW0_LW_SLINGSHOT_TARGET)
+        if era == ERA_CHILD && g.save.slots[sidx].inventory_slots[6u64] == ITEM_SLINGSHOT {
+            g.save.slots[sidx].overworld_flags[0u64] |= OW0_LW_SLINGSHOT_TARGET
+            let cur_bb = (g.save.slots[sidx].upgrades_packed >> 10u16) & 3u16
+            if cur_bb < 1u16 {
+                g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x0C00u16 ^ 0xFFFFu16)) | (1u16 << 10u16)
+            }
+            world_mark_progress_dirty(mut g)
+            audio_trigger_sfx(mut g.audio, 1046.5f32, 3600u32, 0.20f32)
+            return true
+        }
+        return false
+    } else if obj.obj_id == 96u16 {
+        // Lost Woods LW_7 Forest Stage (Child wearing any Mask -> Deku Stick/Nut upgrade + OW0_LW_FOREST_STAGE)
+        if era == ERA_CHILD && g.save.slots[sidx].equipped_mask_id != MASK_NONE {
+            g.save.slots[sidx].overworld_flags[0u64] |= OW0_LW_FOREST_STAGE
+            let cur_st = (g.save.slots[sidx].upgrades_packed >> 12u16) & 3u16
+            if cur_st < 1u16 {
+                g.save.slots[sidx].upgrades_packed = (g.save.slots[sidx].upgrades_packed & (0x3000u16 ^ 0xFFFFu16)) | (1u16 << 12u16)
+            }
+            world_mark_progress_dirty(mut g)
+            audio_trigger_sfx(mut g.audio, 1174.66f32, 3600u32, 0.20f32)
+            return true
+        }
+        return false
+    }
+
+    enter_dialogue(mut g, obj.obj_id, 15u16)
+    true
+}
+
+// Per-Frame World Simulation Step (Day/Night events, Drawbridge, Stalchildren, Stealth, Lost Woods Hint, Portals)
+pub fn world_step_frame(mut g: GameState, prev_is_night: u8) {
+    if g.world.portal_cooldown > 0u8 {
+        g.world.portal_cooldown -= 1u8
+    }
+    if g.world.guard_alert_frames > 0u16 {
+        g.world.guard_alert_frames -= 1u16
+    }
+
+    let sidx = g.active_slot.to_u64()
+    if sidx < SRAM_SLOT_COUNT {
+        let cur_night = g.save.slots[sidx].is_night
+        if cur_night != prev_is_night {
+            // Day <-> Night crossing: increment Biggoron Claim Check wait counter & hatch Weird Egg on Dawn!
+            if g.save.slots[sidx].story_flags[5u64] == 11u8 && g.save.slots[sidx].story_flags[6u64] < 6u8 {
+                g.save.slots[sidx].story_flags[6u64] += 1u8
+            }
+            if prev_is_night == 1u8 && cur_night == 0u8 {
+                if (g.save.slots[sidx].story_flags[1u64] & ST1_MALON_WEIRD_EGG) != 0u8
+                    && (g.save.slots[sidx].story_flags[1u64] & ST1_WEIRD_EGG_HATCHED) == 0u8 {
+                    g.save.slots[sidx].story_flags[1u64] |= ST1_WEIRD_EGG_HATCHED
+                    g.save.slots[sidx].inventory_slots[22u64] = ITEM_CUCCO
+                    world_mark_progress_dirty(mut g)
+                }
+            }
+            world_sync_loaded_zone(mut g)
+        }
+
+        // Timed Biggoron trade countdown (spoils to previous step on 0)
+        if g.world.biggoron_trade_timer > 0u16 {
+            g.world.biggoron_trade_timer -= 1u16
+            if g.world.biggoron_trade_timer == 0u16 {
+                world_spoil_timed_trade_on_warp(mut g)
+            }
+        }
+
+        // Hyrule Field Night Stalchildren Off-Path Spawn Flag (suppressed on roads & w/ Bunny Hood!)
+        let era = g.save.slots[sidx].era
+        let (_, _, sflags, _) = query_slab_ground(g.player.pos.x, g.player.pos.z, g.player.pos.y, g.slabs.view_of())
+        let on_road = (sflags & SURF_ROAD_SAFE) != 0u8
+        let bunny_hood = g.save.slots[sidx].equipped_mask_id == MASK_BUNNY_HOOD
+        g.world.stalchild_spawn_active = g.zone_id == ZONE_HYRULE_FIELD
+            && era == ERA_CHILD
+            && cur_night != 0u8
+            && !g.player.on_epona
+            && !on_road
+            && !bunny_hood
+        g.world.drawbridge_raised = g.zone_id == ZONE_HYRULE_FIELD && era == ERA_CHILD && cur_night != 0u8
+    }
+
+    // Update Lost Woods spatial tunnel audio hint gain
+    world_update_lost_woods_audio_hint(mut g)
+
+    // Evaluate Portal Triggers (only when portal_cooldown == 0)
+    if g.world.portal_cooldown == 0u8 {
+        let px = g.player.pos.x
+        let py = g.player.pos.y
+        let pz = g.player.pos.z
+        let i: u64 = 0u64
+        let n = g.portals.len()
+        while i < n {
+            let p = g.portals[i]
+            if px >= p.min_x && px <= p.max_x && pz >= p.min_z && pz <= p.max_z && py >= p.min_y && py <= p.max_y {
+                if (p.flags & PFLAG_LW_TUNNEL) != 0u8 {
+                    let _ = world_step_lost_woods_tunnel(mut g, p.dst_zone)
+                    return
+                }
+                if world_eval_cond(g, p.gate_cond) {
+                    // Gerudo Training Ground: 10-Rupee entry fee paid on every entry (no underflow).
+                    if g.zone_id == ZONE_GERUDOS_FORTRESS && p.dst_zone.to_u16() == ZONE_GERUDOS_TRAINING_GROUND {
+                        let sidx = g.active_slot.to_u64()
+                        if g.save.slots[sidx].rupees < 10u16 {
+                            i += 1u64
+                            continue
+                        }
+                        g.save.slots[sidx].rupees -= 10u16
+                        g.save.slots[sidx].dungeons[10u64].special_mask |= GTG_SPEC_FEE_PAID
+                        world_mark_progress_dirty(mut g)
+                    }
+                    let _ = world_transition_zone(mut g, p.dst_zone.to_u16(), p.dst_entrance)
+                    return
+                }
+            }
+            i += 1u64
+        }
+    }
+}

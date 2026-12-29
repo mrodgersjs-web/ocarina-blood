@@ -1,0 +1,1437 @@
+/* ==========================================================================
+   Ocarina of Time (Blood N64) — Cross-Platform Mobile-First PWA Console Shell
+   Zero external fonts/CDNs · Solid panels (no blur filters) · >=44x44px touch targets
+   Unified midnight theme #0b101b · Zero overflow & zero AABB overlap
+   ========================================================================== */
+
+:root {
+  --bg-shell: #0b101b;
+  --bg-chassis: #121a2b;
+  --bg-surface: #1b253c;
+  --bg-well: #090e18;
+  --bg-bezel: #060910;
+  --border-subtle: #2a3958;
+  --border-strong: #415680;
+
+  --fg-primary: #eef2fa;     /* High-contrast ivory (>14:1 on --bg-chassis) */
+  --fg-muted: #a6b4cf;       /* Secondary readable text (>7:1 on --bg-chassis) */
+
+  --accent-gold: #eab308;    /* Triforce gold */
+  --focus-ring: #facc15;     /* >11:1 keyboard focus outline */
+
+  --n64-a: #2563eb;          /* Iconic N64 Blue A */
+  --n64-a-edge: #60a5fa;
+  --n64-a-active: #3b82f6;
+
+  --n64-b: #16a34a;          /* Iconic N64 Green B */
+  --n64-b-edge: #4ade80;
+  --n64-b-active: #22c55e;
+
+  --n64-c: #eab308;          /* Iconic N64 Yellow C */
+  --n64-c-edge: #fde047;
+  --n64-c-active: #facc15;
+  --n64-c-ink: #0f172a;      /* Dark navy on yellow (>9.5:1 WCAG AAA) */
+
+  --n64-r: #475569;          /* Slate R Shield (text #eef2fa >7:1) */
+  --n64-r-edge: #94a3b8;
+
+  --n64-start: #dc2626;      /* Iconic N64 Red START */
+  --n64-start-edge: #f87171;
+
+  --n64-z: #334155;
+  --n64-z-edge: #64748b;
+
+  --navi-blue: #38bdf8;
+  --navi-yellow: #facc15;
+  --navi-green: #4ade80;
+
+  --target-min: 44px;
+  --stick-size: 132px;
+  --puck-size: 52px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  --font-ui: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100dvw;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: var(--bg-shell);
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  -webkit-text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+:where(button, canvas, [tabindex="0"]):focus-visible,
+.util-file-btn:focus-within {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Root App Shell — Default: Mobile Portrait (3 rows: utils / stage / deck)
+   ========================================================================== */
+.app-shell {
+  width: 100dvw;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  background: var(--bg-shell);
+  overflow: hidden;
+}
+
+/* --- Top Utility Bar --- */
+.shell-utils {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-top: max(4px, var(--safe-top));
+  padding-bottom: 4px;
+  padding-left: max(6px, var(--safe-left));
+  padding-right: max(6px, var(--safe-right));
+  background: var(--bg-chassis);
+  border-bottom: 1px solid var(--border-subtle);
+  min-block-size: calc(52px + var(--safe-top));
+}
+
+.brand-badge {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.util-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.util-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: var(--target-min);
+  height: var(--target-min);
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex-shrink: 0;
+}
+
+.util-btn:active {
+  background: #273554;
+}
+
+.util-btn[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  background: #2b2718;
+  color: var(--accent-gold);
+}
+
+#btn-mute .icon-sound-off {
+  display: none;
+}
+#btn-mute[data-audio-state="muted"] .icon-sound-on,
+#btn-mute[data-audio-state="suspended"] .icon-sound-on,
+#btn-mute[data-audio-state="interrupted"] .icon-sound-on,
+#btn-mute[data-audio-state="unavailable"] .icon-sound-on {
+  display: none;
+}
+#btn-mute[data-audio-state="muted"] .icon-sound-off,
+#btn-mute[data-audio-state="suspended"] .icon-sound-off,
+#btn-mute[data-audio-state="interrupted"] .icon-sound-off,
+#btn-mute[data-audio-state="unavailable"] .icon-sound-off {
+  display: block;
+}
+
+.util-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+#btn-mute[data-audio-state="running"] .util-badge {
+  background: #4ade80;
+}
+#btn-mute[data-audio-state="suspended"] .util-badge,
+#btn-mute[data-audio-state="interrupted"] .util-badge {
+  background: var(--accent-gold);
+}
+
+.util-file-btn {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  overflow: hidden;
+}
+#input-save-import {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+
+/* --- Center 320x240 3D Screen Stage --- */
+.screen-stage {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px max(8px, var(--safe-right)) 4px max(8px, var(--safe-left));
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas-bezel {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  background: var(--bg-bezel);
+  border: 2px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #000000;
+}
+
+#game-canvas {
+  display: block;
+  width: min(
+    calc(100dvw - 20px - var(--safe-left) - var(--safe-right)),
+    calc((100dvh - 308px - var(--safe-top) - var(--safe-bottom)) * 4 / 3)
+  );
+  height: auto;
+  aspect-ratio: 4 / 3;
+  max-width: 100%;
+  max-height: calc(100dvh - 308px - var(--safe-top) - var(--safe-bottom));
+  background: #000000;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+/* Solid overlays over canvas bezel (no blur filters over canvas) */
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  background: var(--bg-shell);
+  color: var(--fg-primary);
+  text-align: center;
+}
+
+.loading-text {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.loading-track {
+  width: min(200px, 76%);
+  height: 8px;
+  border-radius: 999px;
+  background: #1d2842;
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.loading-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent-gold);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.audio-hint {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  z-index: 10;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border: 1px solid var(--accent-gold);
+  border-radius: 999px;
+  background: #101828;
+  color: var(--fg-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.status-toast {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 25;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  min-height: 44px;
+  padding: 0 4px 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--accent-gold);
+  border-radius: 8px;
+  background: #11192b;
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.status-toast[data-level="error"] {
+  border-color: var(--n64-start-edge);
+}
+
+.status-toast[data-level="success"] {
+  border-color: #4ade80;
+}
+
+.status-toast-text {
+  padding: 6px 0;
+  overflow-wrap: break-word;
+}
+
+.status-toast-dismiss {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.error-card {
+  position: absolute;
+  inset: 8px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  border: 2px solid var(--n64-start-edge);
+  border-radius: 8px;
+  background: #101726;
+  color: var(--fg-primary);
+  text-align: center;
+}
+
+.loading-overlay[hidden],
+.error-card[hidden],
+.status-toast[hidden],
+.audio-hint[hidden],
+.ocarina-pad[hidden],
+.n64-action-cluster[hidden] {
+  display: none;
+}
+
+.error-card h2 {
+  margin: 0;
+  font-size: 15px;
+  text-wrap: balance;
+}
+
+.error-card p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.error-retry-btn {
+  min-width: 100px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--accent-gold);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   Virtual N64 Controller Deck — Portrait Layout
+   ========================================================================== */
+.controller-deck {
+  grid-column: 1;
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: center;
+  row-gap: 6px;
+  column-gap: 8px;
+  padding-top: 6px;
+  padding-bottom: max(8px, var(--safe-bottom));
+  padding-left: max(8px, var(--safe-left));
+  padding-right: max(8px, var(--safe-right));
+  background: var(--bg-chassis);
+  border-top: 1px solid var(--border-subtle);
+  min-height: 0;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.deck-shoulders-left {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+}
+
+.deck-shoulders-right {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.deck-left {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deck-right {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+/* --- Shoulder / Trigger Buttons (all >= 44x44px) --- */
+.shoulder-btn {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  height: var(--target-min);
+  padding: 0 8px;
+  margin: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  touch-action: none;
+  flex-shrink: 0;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.shoulder-btn-z {
+  min-width: 50px;
+  background: var(--n64-z);
+  border-color: var(--n64-z-edge);
+}
+.shoulder-btn-z[data-navi="blue"] {
+  border-color: var(--navi-blue);
+  box-shadow: 0 0 0 1px var(--navi-blue);
+}
+.shoulder-btn-z[data-navi="yellow"] {
+  border-color: var(--navi-yellow);
+  box-shadow: 0 0 0 1px var(--navi-yellow);
+}
+.shoulder-btn-z[data-navi="green"] {
+  border-color: var(--navi-green);
+  box-shadow: 0 0 0 1px var(--navi-green);
+}
+.shoulder-btn-z[data-z-latched="true"],
+.shoulder-btn-z[data-pressed="true"] {
+  background: #1e3a8a;
+  border-color: var(--accent-gold);
+}
+
+.shoulder-btn-zmode {
+  min-width: 46px;
+  padding: 0 5px;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--fg-muted);
+}
+.shoulder-btn-zmode[data-z-mode="toggle"] {
+  background: #2b2718;
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.shoulder-btn-l {
+  min-width: 44px;
+}
+
+.shoulder-btn-oca {
+  min-width: 48px;
+  padding: 0 5px;
+  background: #172554;
+  border-color: #60a5fa;
+  color: #dbeafe;
+  font-size: 9px;
+}
+
+.shoulder-btn-start {
+  min-width: 54px;
+  padding: 0 6px;
+  background: var(--n64-start);
+  border-color: var(--n64-start-edge);
+  color: #ffffff;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  border-radius: 999px;
+}
+
+.shoulder-btn-r {
+  min-width: 46px;
+  background: var(--n64-r);
+  border-color: var(--n64-r-edge);
+}
+
+.shoulder-btn[data-pressed="true"] {
+  border-color: var(--accent-gold);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* --- 360-Degree N64 Analog Thumbstick (#stick-zone / #stick / #stick-puck) --- */
+.stick-zone {
+  position: relative;
+  width: var(--stick-size);
+  height: var(--stick-size);
+  min-width: 112px;
+  min-height: 112px;
+  border-radius: 50%;
+  background: var(--bg-well);
+  border: 2px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.stick-zone[data-active="true"] {
+  border-color: var(--accent-gold);
+}
+
+.stick-base {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+/* Subtle octagonal N64 analog gate accent */
+.stick-gate {
+  position: absolute;
+  width: 78%;
+  height: 78%;
+  clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%);
+  background: #141c2f;
+  border: 1px solid var(--border-subtle);
+  pointer-events: none;
+}
+
+.stick-puck {
+  position: relative;
+  width: var(--puck-size);
+  height: var(--puck-size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #cbd5e1 0%, #94a3b8 55%, #475569 100%);
+  border: 2px solid #e2e8f0;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.55), inset 0 2px 4px rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.stick-zone[data-active="true"] .stick-puck {
+  border-color: var(--accent-gold);
+}
+
+/* --- Authentic N64 Right Action Cluster (C-Diamond + Green B + Blue Context-A) --- */
+.n64-action-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  touch-action: none;
+}
+
+.c-diamond {
+  position: relative;
+  width: 140px;
+  height: 94px;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.c-btn {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 2px;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--bg-well);
+  cursor: pointer;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Zero-overlap C-diamond coordinates (4px+ AABB separation on every pair) */
+.c-btn-up    { left: 48px; top: 0; }
+.c-btn-down  { left: 48px; top: 50px; }
+.c-btn-left  { left: 0;    top: 25px; }
+.c-btn-right { left: 96px; top: 25px; }
+
+.c-cap {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--n64-c);
+  border: 2px solid var(--n64-c-edge);
+  color: var(--n64-c-ink);
+  font-size: 13px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.c-btn[data-pressed="true"] .c-cap {
+  background: #fef08a;
+  border-color: #ffffff;
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.ab-pair {
+  position: relative;
+  width: 140px;
+  height: 70px;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.n64-btn {
+  position: absolute;
+  padding: 3px;
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--bg-well);
+  cursor: pointer;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.n64-btn-b {
+  width: 54px;
+  height: 54px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  left: 6px;
+  top: 0;
+}
+
+.n64-btn-a {
+  width: 60px;
+  height: 60px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  right: 4px;
+  bottom: 0;
+}
+
+.n64-cap {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  color: #ffffff;
+  font-family: inherit;
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.n64-btn-b .n64-cap {
+  background: var(--n64-b);
+  border: 2px solid var(--n64-b-edge);
+  font-size: 18px;
+}
+
+.n64-btn-a .n64-cap {
+  background: var(--n64-a);
+  border: 2px solid var(--n64-a-edge);
+  gap: 1px;
+}
+
+.btn-a-key {
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.btn-a-ctx {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  max-width: 48px;
+  text-align: center;
+  white-space: nowrap;
+}
+.btn-a-ctx:empty {
+  display: none;
+}
+
+.n64-btn[data-pressed="true"] .n64-cap {
+  border-color: var(--accent-gold);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.4);
+}
+.n64-btn-b[data-pressed="true"] .n64-cap {
+  background: var(--n64-b-active);
+}
+.n64-btn-a[data-pressed="true"] .n64-cap {
+  background: var(--n64-a-active);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .n64-btn[data-pressed="true"] .n64-cap,
+  .c-btn[data-pressed="true"] .c-cap,
+  .oca-btn[data-pressed="true"],
+  .shoulder-btn[data-pressed="true"] {
+    transform: translateY(1px) scale(0.96);
+  }
+}
+
+/* ==========================================================================
+   Auto-Morphed 5-Note Ocarina Pad (#ocarina-pad — inside deck, never over canvas)
+   ========================================================================== */
+.controller-deck[data-ocarina-active="true"] .n64-action-cluster {
+  display: none;
+}
+.controller-deck[data-ocarina-active="true"] .ocarina-pad {
+  display: flex;
+}
+
+.ocarina-pad {
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  touch-action: none;
+}
+
+.ocarina-cheat-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 212px;
+  padding: 4px 6px;
+  border: 1px solid #3b82f6;
+  border-radius: 8px;
+  background: #0f1b33;
+  color: #dbeafe;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.cheat-chip {
+  white-space: nowrap;
+}
+
+.ocarina-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 46px);
+  gap: 5px;
+  touch-action: none;
+}
+
+.oca-btn {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: 46px;
+  height: 46px;
+  padding: 2px;
+  margin: 0;
+  border: 2px solid var(--border-strong);
+  border-radius: 10px;
+  font-family: inherit;
+  font-weight: 800;
+  line-height: 1.05;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.oca-note {
+  font-size: 13px;
+  font-weight: 900;
+  pointer-events: none;
+}
+
+.oca-sub {
+  font-size: 9px;
+  font-weight: 700;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.oca-btn-a {
+  background: var(--n64-a);
+  border-color: var(--n64-a-edge);
+  color: #ffffff;
+}
+
+.oca-btn-c {
+  background: var(--n64-c);
+  border-color: var(--n64-c-edge);
+  color: var(--n64-c-ink);
+}
+
+.oca-btn-mod {
+  background: var(--n64-r);
+  border-color: var(--n64-r-edge);
+  color: #ffffff;
+}
+
+.oca-btn-exit {
+  background: var(--n64-b);
+  border-color: var(--n64-b-edge);
+  color: #ffffff;
+}
+
+.oca-btn[data-pressed="true"] {
+  border-color: #ffffff;
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* ==========================================================================
+   Native Modal Song Sheet Dialog (solid dark panel, no blur filters)
+   ========================================================================== */
+.song-sheet-dialog {
+  margin: auto;
+  width: min(440px, calc(100dvw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 14px;
+  border: 2px solid var(--accent-gold);
+  border-radius: 12px;
+  background: #101829;
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.song-sheet-dialog::backdrop {
+  background: rgba(6, 9, 16, 0.85);
+}
+
+.song-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.song-dialog-header h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--accent-gold);
+  text-wrap: balance;
+}
+
+.song-close-btn {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  width: var(--target-min);
+  height: var(--target-min);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.song-legend {
+  margin: 0 0 10px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-well);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.song-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.song-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #162036;
+  font-size: 11px;
+}
+
+.song-row[data-unlocked="true"] {
+  border-color: var(--accent-gold);
+  background: #242116;
+}
+
+.song-name {
+  font-weight: 700;
+  color: var(--fg-primary);
+}
+
+.song-row[data-unlocked="true"] .song-name {
+  color: var(--accent-gold);
+}
+
+.song-seq {
+  color: #fde047;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.desktop-hints {
+  display: none;
+}
+
+/* ==========================================================================
+   Compact Portrait Phones (360x740 & <=380px)
+   ========================================================================== */
+@media (orientation: portrait) and (max-width: 380px) {
+  :root {
+    --stick-size: 118px;
+    --puck-size: 46px;
+  }
+
+  .shoulder-btn-z { min-width: 46px; }
+  .shoulder-btn-zmode { min-width: 44px; padding: 0 3px; }
+  .shoulder-btn-oca { min-width: 46px; }
+  .shoulder-btn-start { min-width: 50px; }
+  .shoulder-btn-r { min-width: 44px; }
+
+  .ocarina-grid {
+    grid-template-columns: repeat(4, 44px);
+    gap: 4px;
+  }
+  .oca-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .ocarina-cheat-banner {
+    max-width: 192px;
+    font-size: 8.5px;
+  }
+}
+
+@media (orientation: portrait) and (min-width: 460px) {
+  .brand-badge {
+    display: inline-flex;
+  }
+  .util-group-left {
+    margin-left: auto;
+  }
+}
+
+/* ==========================================================================
+   Mobile Landscape — 3-Column Switch-Style Handheld Layout
+   Covers 852x393 (iPhone 15 Pro) and 915x412 (Pixel 7) with zero overlap
+   ========================================================================== */
+@media (orientation: landscape) and (max-height: 540px) {
+  :root {
+    --stick-size: 132px;
+    --puck-size: 50px;
+  }
+
+  .app-shell {
+    grid-template-columns: 196px minmax(0, 1fr) 196px;
+    grid-template-rows: 46px 46px minmax(0, 1fr) 46px;
+    padding-top: max(4px, var(--safe-top));
+    padding-bottom: max(4px, var(--safe-bottom));
+    padding-left: max(6px, var(--safe-left));
+    padding-right: max(6px, var(--safe-right));
+    column-gap: 6px;
+    row-gap: 4px;
+    background: var(--bg-chassis);
+  }
+
+  /* Dissolve layout wrappers so controls occupy Left/Right wings while Canvas owns Center */
+  .shell-utils,
+  .controller-deck {
+    display: contents;
+  }
+
+  .brand-badge {
+    display: none;
+  }
+
+  .util-group-left {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+    align-self: center;
+    margin-left: 0;
+    gap: 4px;
+  }
+
+  .util-group-right {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    gap: 6px;
+  }
+
+  .deck-shoulders-left {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: center;
+    align-self: center;
+    gap: 5px;
+  }
+
+  .deck-shoulders-right {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: center;
+    align-self: center;
+    gap: 5px;
+  }
+
+  .screen-stage {
+    grid-column: 2;
+    grid-row: 1 / 5;
+    padding: 2px;
+    height: 100%;
+    max-width: 100%;
+  }
+
+  #game-canvas {
+    width: min(
+      calc(100dvw - 420px - var(--safe-left) - var(--safe-right)),
+      calc((100dvh - 16px - var(--safe-top) - var(--safe-bottom)) * 4 / 3)
+    );
+    height: auto;
+    aspect-ratio: 4 / 3;
+    max-width: 100%;
+    max-height: calc(100dvh - 16px - var(--safe-top) - var(--safe-bottom));
+  }
+
+  .deck-left {
+    grid-column: 1;
+    grid-row: 3 / 5;
+    justify-content: center;
+  }
+
+  .deck-right {
+    grid-column: 3;
+    grid-row: 3 / 5;
+    justify-content: center;
+  }
+
+  .n64-action-cluster {
+    align-items: center;
+  }
+
+  /* Compact 3-column Ocarina grid fits cleanly inside 196px landscape wing */
+  .ocarina-pad {
+    align-items: center;
+    gap: 5px;
+  }
+  .ocarina-cheat-banner {
+    max-width: 186px;
+    justify-content: center;
+    font-size: 8.5px;
+  }
+  .ocarina-grid {
+    grid-template-columns: repeat(3, 56px);
+    gap: 5px;
+  }
+  .oca-btn {
+    width: 56px;
+    height: 46px;
+  }
+  .oca-btn-exit {
+    grid-column: span 2;
+    width: 117px;
+    flex-direction: row;
+    gap: 6px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 900px) {
+  .app-shell {
+    grid-template-columns: 204px minmax(0, 1fr) 204px;
+  }
+  #game-canvas {
+    width: min(
+      calc(100dvw - 436px - var(--safe-left) - var(--safe-right)),
+      calc((100dvh - 16px - var(--safe-top) - var(--safe-bottom)) * 4 / 3)
+    );
+  }
+}
+
+/* ==========================================================================
+   Explicit Virtual Controller Hide Toggle
+   ========================================================================== */
+.app-shell[data-controls="hidden"] .controller-deck,
+.app-shell[data-controls="hidden"] .deck-shoulders-left,
+.app-shell[data-controls="hidden"] .deck-shoulders-right,
+.app-shell[data-controls="hidden"] .deck-left,
+.app-shell[data-controls="hidden"] .deck-right {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  .app-shell[data-controls="hidden"] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app-shell[data-controls="hidden"] #game-canvas {
+    width: min(
+      calc(100dvw - 20px - var(--safe-left) - var(--safe-right)),
+      calc((100dvh - 76px - var(--safe-top) - var(--safe-bottom)) * 4 / 3)
+    );
+    max-height: calc(100dvh - 76px - var(--safe-top) - var(--safe-bottom));
+  }
+}
+
+/* ==========================================================================
+   Desktop (@media (hover: hover) and (pointer: fine))
+   ========================================================================== */
+@media (hover: hover) and (pointer: fine) {
+  :root {
+    --desktop-pixel-w: 640px;
+    --stick-size: 136px;
+    --puck-size: 52px;
+  }
+
+  /* Default Desktop hides virtual deck until toggled ON via #btn-controls-toggle */
+  .app-shell[data-controls="auto"] .controller-deck,
+  .app-shell[data-controls="auto"] .deck-shoulders-left,
+  .app-shell[data-controls="auto"] .deck-shoulders-right,
+  .app-shell[data-controls="auto"] .deck-left,
+  .app-shell[data-controls="auto"] .deck-right {
+    display: none;
+  }
+
+  .app-shell {
+    --desktop-stage-w: calc(100dvw - 32px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 52px minmax(0, 1fr) 28px;
+    padding: 0;
+  }
+
+  .shell-utils {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    min-block-size: 52px;
+    padding: 4px 16px;
+    gap: 8px;
+  }
+
+  .brand-badge {
+    display: inline-flex;
+  }
+
+  .util-group {
+    gap: 6px;
+  }
+
+  .util-group-left {
+    margin-left: auto;
+  }
+
+  .screen-stage {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 4px 16px;
+    height: 100%;
+    max-width: 100%;
+  }
+
+  .canvas-bezel {
+    border: 0;
+    border-radius: 6px;
+    box-shadow: 0 0 0 2px var(--border-subtle);
+  }
+
+  #game-canvas {
+    width: min(
+      var(--desktop-stage-w),
+      calc((100dvh - 92px) * 4 / 3)
+    );
+    height: auto;
+    aspect-ratio: 4 / 3;
+    max-width: 100%;
+    max-height: calc(100dvh - 92px);
+  }
+
+  /* Integer pixel mode on Desktop snaps cleanly to 2x (640x480) or 3x (960x720) */
+  .app-shell[data-aspect="pixel"] #game-canvas {
+    width: min(
+      var(--desktop-pixel-w),
+      var(--desktop-stage-w),
+      calc((100dvh - 92px) * 4 / 3)
+    );
+  }
+
+  .desktop-hints {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 0 16px;
+    background: var(--bg-chassis);
+    border-top: 1px solid var(--border-subtle);
+    color: var(--fg-muted);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .desktop-hints kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--fg-primary);
+    font-family: inherit;
+    font-size: 10px;
+  }
+
+  /* Desktop with Virtual Controller explicitly toggled ON: 3-column wing layout */
+  .app-shell[data-controls="shown"] {
+    --desktop-stage-w: calc(100dvw - 472px);
+    grid-template-columns: 220px minmax(0, 1fr) 220px;
+    grid-template-rows: 52px 52px minmax(0, 1fr) 28px;
+    column-gap: 8px;
+  }
+
+  .app-shell[data-controls="shown"] .controller-deck {
+    display: contents;
+  }
+
+  .app-shell[data-controls="shown"] .screen-stage {
+    grid-column: 2;
+    grid-row: 2 / 4;
+    padding: 4px 8px;
+  }
+
+  .app-shell[data-controls="shown"] .deck-shoulders-left {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: center;
+  }
+
+  .app-shell[data-controls="shown"] .deck-shoulders-right {
+    grid-column: 3;
+    grid-row: 2;
+    justify-content: center;
+  }
+
+  .app-shell[data-controls="shown"] .deck-left {
+    grid-column: 1;
+    grid-row: 3;
+    justify-content: center;
+  }
+
+  .app-shell[data-controls="shown"] .deck-right {
+    grid-column: 3;
+    grid-row: 3;
+    justify-content: center;
+  }
+
+  .app-shell[data-controls="shown"] .n64-action-cluster {
+    align-items: center;
+  }
+
+  .app-shell[data-controls="shown"] .ocarina-pad {
+    align-items: center;
+  }
+
+  .app-shell[data-controls="shown"] .ocarina-grid {
+    grid-template-columns: repeat(3, 60px);
+    gap: 6px;
+  }
+
+  .app-shell[data-controls="shown"] .oca-btn {
+    width: 60px;
+    height: 48px;
+  }
+
+  .app-shell[data-controls="shown"] .oca-btn-exit {
+    grid-column: span 2;
+    width: 126px;
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .app-shell[data-controls="shown"] .desktop-hints {
+    grid-row: 4;
+  }
+}
+
+/* Crisp integer 3x (960x720) on Desktop >=1280x800 when virtual controls are off */
+@media (hover: hover) and (pointer: fine) and (min-width: 1000px) and (min-height: 800px) {
+  :root {
+    --desktop-pixel-w: 960px;
+  }
+}

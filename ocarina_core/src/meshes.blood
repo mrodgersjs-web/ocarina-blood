@@ -1,0 +1,929 @@
+namespace ocarina.core
+
+// Modular Clean-Room Low-Poly 3D Mesh Library (<= 1,100 Visible Tris/Frame)
+// Covers: Child & Adult Link (Tunics/Swords/Shields/Boots/Poses + Navi Fairy), Epona,
+// All 21 Overworld Regions (ZoneId 0..=20), All 12 Dungeons/Temples (ZoneId 21..=32),
+// All Enemy Bestiary Families & All 10 Major Bosses (with weak-point colors & animations).
+// Zero Unsafe, zero heap allocations, zero > 4 KiB stack buffers (compact 32 B MeshBase, zero Mat4 temporaries).
+
+// Compact 32-byte actor transform replacing 64-byte Mat4 stack temporaries.
+@derive(Copy)
+priv struct MeshBase {
+    origin: Vec3,
+    yaw_s: f32,
+    yaw_c: f32,
+    com_y: f32,
+    pitch_s: f32,
+    pitch_c: f32,
+}
+
+priv fn mesh_base_identity() -> MeshBase {
+    MeshBase {
+        origin: Vec3.new(0.0f32, 0.0f32, 0.0f32),
+        yaw_s: 0.0f32,
+        yaw_c: 1.0f32,
+        com_y: 0.0f32,
+        pitch_s: 0.0f32,
+        pitch_c: 1.0f32,
+    }
+}
+
+priv fn mesh_base_yaw(origin: Vec3, yaw: f32) -> MeshBase {
+    let (sy, cy) = std.f32.sin_cos(-yaw)
+    MeshBase {
+        origin: origin,
+        yaw_s: sy,
+        yaw_c: cy,
+        com_y: 0.0f32,
+        pitch_s: 0.0f32,
+        pitch_c: 1.0f32,
+    }
+}
+
+priv fn mesh_base_yaw_pitch(origin: Vec3, yaw: f32, com_y: f32, pitch: f32) -> MeshBase {
+    let (sy, cy) = std.f32.sin_cos(-yaw)
+    let (sp, cp) = std.f32.sin_cos(pitch)
+    MeshBase {
+        origin: origin,
+        yaw_s: sy,
+        yaw_c: cy,
+        com_y: com_y,
+        pitch_s: sp,
+        pitch_c: cp,
+    }
+}
+
+// Local -> optional part axis rotation (0=none, 1=X, 2=Y, 3=Z) -> offset -> body pitch -> yaw -> world.
+priv fn mesh_xform_pt(
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rot_axis: u8,
+    rs: f32,
+    rc: f32,
+    lx: f32,
+    ly: f32,
+    lz: f32,
+) -> Vec3 {
+    let rx = lx
+    let ry = ly
+    let rz = lz
+    if rot_axis == 1u8 {
+        ry = rc * ly - rs * lz
+        rz = rs * ly + rc * lz
+    } else if rot_axis == 2u8 {
+        rx = rc * lx + rs * lz
+        rz = -rs * lx + rc * lz
+    } else if rot_axis == 3u8 {
+        rx = rc * lx - rs * ly
+        ry = rs * lx + rc * ly
+    }
+    let bx = rx + ox
+    let dy = (ry + oy) - base.com_y
+    let bz = rz + oz
+    let py = (base.pitch_c * dy - base.pitch_s * bz) + base.com_y
+    let pz = base.pitch_s * dy + base.pitch_c * bz
+    Vec3 {
+        x: base.origin.x + base.yaw_c * bx + base.yaw_s * pz,
+        y: base.origin.y + py,
+        z: base.origin.z - base.yaw_s * bx + base.yaw_c * pz,
+    }
+}
+
+priv fn mesh_base_pt(base: MeshBase, lx: f32, ly: f32, lz: f32) -> Vec3 {
+    mesh_xform_pt(base, 0.0f32, 0.0f32, 0.0f32, 0u8, 0.0f32, 1.0f32, lx, ly, lz)
+}
+
+// ============================================================================
+// LOW-POLY 3D PRIMITIVES (CCW outward winding; flags=4u16 actor fill lift)
+// ============================================================================
+
+@inline(never)
+priv fn mesh_box_part_ex(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rot_axis: u8,
+    rot_rad: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    color: u32,
+    pat: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+    tick: u32,
+) {
+    let rs = 0.0f32
+    let rc = 1.0f32
+    if rot_axis != 0u8 {
+        let (s, c) = std.f32.sin_cos(rot_rad)
+        rs = s
+        rc = c
+    }
+    let p000 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -hx, -hy, -hz)
+    let p100 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, hx, -hy, -hz)
+    let p110 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, hx, hy, -hz)
+    let p010 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -hx, hy, -hz)
+    let p001 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -hx, -hy, hz)
+    let p101 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, hx, -hy, hz)
+    let p111 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, hx, hy, hz)
+    let p011 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -hx, hy, hz)
+
+    // South (+Z)
+    r.draw_world_tri(cam, light, p001, p101, p111, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p001, p111, p011, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    // North (-Z)
+    r.draw_world_tri(cam, light, p100, p000, p010, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p100, p010, p110, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    // East (+X)
+    r.draw_world_tri(cam, light, p101, p100, p110, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p101, p110, p111, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    // West (-X)
+    r.draw_world_tri(cam, light, p000, p001, p011, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p000, p011, p010, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    // Top (+Y)
+    r.draw_world_tri(cam, light, p011, p111, p110, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p011, p110, p010, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_box_local(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    color: u32,
+    tick: u32,
+) {
+    mesh_box_part_ex(mut r, cam, light, base, ox, oy, oz, 0u8, 0.0f32, hx, hy, hz, color, .Solid, 4u16, 0u8, tick)
+}
+
+@inline(never)
+priv fn mesh_box_rot(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rot_axis: u8,
+    rot_rad: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    color: u32,
+    tick: u32,
+) {
+    mesh_box_part_ex(mut r, cam, light, base, ox, oy, oz, rot_axis, rot_rad, hx, hy, hz, color, .Solid, 4u16, 0u8, tick)
+}
+
+@inline(never)
+priv fn mesh_box_world_ex(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    color: u32,
+    pat: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+    tick: u32,
+) {
+    mesh_box_part_ex(mut r, cam, light, mesh_base_identity(), ox, oy, oz, 0u8, 0.0f32, hx, hy, hz, color, pat, flags, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_pyramid_part_ex(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rot_axis: u8,
+    rot_rad: f32,
+    rx: f32,
+    h: f32,
+    rz: f32,
+    tip_off_z: f32,
+    color: u32,
+    pat: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+    tick: u32,
+) {
+    let rs = 0.0f32
+    let rc = 1.0f32
+    if rot_axis != 0u8 {
+        let (s, c) = std.f32.sin_cos(rot_rad)
+        rs = s
+        rc = c
+    }
+    let b0 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -rx, 0.0f32, rz)
+    let b1 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, rx, 0.0f32, rz)
+    let b2 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, rx, 0.0f32, -rz)
+    let b3 = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, -rx, 0.0f32, -rz)
+    let tip = mesh_xform_pt(base, ox, oy, oz, rot_axis, rs, rc, 0.0f32, h, tip_off_z)
+
+    r.draw_world_tri(cam, light, b0, b1, tip, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, b1, b2, tip, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, b2, b3, tip, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+    r.draw_world_tri(cam, light, b3, b0, tip, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 0.5f32, 1.0f32, color, pat, flags, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_pyramid_local_ex(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    base: MeshBase,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rx: f32,
+    h: f32,
+    rz: f32,
+    tip_off_z: f32,
+    color: u32,
+    pat: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+    tick: u32,
+) {
+    mesh_pyramid_part_ex(mut r, cam, light, base, ox, oy, oz, 0u8, 0.0f32, rx, h, rz, tip_off_z, color, pat, flags, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_pyramid_world_ex(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    rx: f32,
+    h: f32,
+    rz: f32,
+    color: u32,
+    pat: SurfacePattern,
+    flags: u16,
+    alpha_mode: u8,
+    tick: u32,
+) {
+    mesh_pyramid_part_ex(mut r, cam, light, mesh_base_identity(), ox, oy, oz, 0u8, 0.0f32, rx, h, rz, 0.0f32, color, pat, flags, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_quad_ds(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    color: u32,
+    pat: SurfacePattern,
+    alpha_mode: u8,
+    unlit: bool,
+    tick: u32,
+) {
+    let fl: u16 = if unlit { 3u16 } else { 5u16 }
+    r.draw_world_tri(cam, light, p0, p1, p2, 0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32, color, pat, fl, alpha_mode, tick)
+    r.draw_world_tri(cam, light, p0, p2, p3, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32, color, pat, fl, alpha_mode, tick)
+}
+
+@inline(never)
+priv fn mesh_contact_shadow(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, cx: f32, cy: f32, cz: f32, rad: f32, tick: u32) {
+    let sh_col = pack_rgba(24u32, 22u32, 42u32, 255u32)
+    let y = cy + 0.025f32
+    r.draw_world_tri(
+        cam, light,
+        Vec3.new(cx - rad, y, cz + rad), Vec3.new(cx + rad, y, cz + rad), Vec3.new(cx + rad, y, cz - rad),
+        0.0f32, 0.0f32, 1.0f32, 0.0f32, 1.0f32, 1.0f32,
+        sh_col, .Solid, 3u16, 1u8, tick
+    )
+    r.draw_world_tri(
+        cam, light,
+        Vec3.new(cx - rad, y, cz + rad), Vec3.new(cx + rad, y, cz - rad), Vec3.new(cx - rad, y, cz - rad),
+        0.0f32, 0.0f32, 1.0f32, 1.0f32, 0.0f32, 1.0f32,
+        sh_col, .Solid, 3u16, 1u8, tick
+    )
+}
+
+priv fn mesh_landmark_budget_ok(r: Rasterizer, need: u32) -> bool {
+    r.tris_visible + need + 220u32 <= MAX_VISIBLE_TRIS_FRAME
+}
+
+// ============================================================================
+// 1. CHILD & ADULT LINK + TUNICS + SWORDS + SHIELDS + BOOTS + NAVI FAIRY
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_link(
+    mut r: Rasterizer,
+    cam: CameraBasis,
+    light: SkyLighting,
+    player: PlayerState,
+    motion: PlayerMotion,
+    cam_st: CameraState,
+    is_adult: bool,
+    tunic_id: u8,
+    boot_id: u8,
+    eq_sword: u8,
+    eq_shield: u8,
+    slot_flags: u32,
+    tick: u32,
+) {
+    let sc = if is_adult { 1.18f32 } else { 0.92f32 }
+    let tunic_col = if tunic_id == 2u8 {
+        pack_rgba(208u32, 48u32, 42u32, 255u32)
+    } else if tunic_id == 3u8 {
+        pack_rgba(46u32, 108u32, 214u32, 255u32)
+    } else {
+        pack_rgba(48u32, 168u32, 62u32, 255u32)
+    }
+    let tunic_trim = pack_rgba(104u32, 68u32, 34u32, 255u32)
+    let skin_col = pack_rgba(244u32, 200u32, 162u32, 255u32)
+    let hair_col = pack_rgba(232u32, 198u32, 78u32, 255u32)
+    let boot_col = if boot_id == 2u8 {
+        pack_rgba(96u32, 106u32, 124u32, 255u32)
+    } else if boot_id == 3u8 {
+        pack_rgba(226u32, 186u32, 64u32, 255u32)
+    } else {
+        pack_rgba(124u32, 74u32, 38u32, 255u32)
+    }
+    let knife_broken = (slot_flags & SLOT_FLAG_KNIFE_BROKEN) != 0u32 && (slot_flags & SLOT_FLAG_BIGGORON_PERM) == 0u32
+
+    if !player.on_epona {
+        let alt = std.f32.max(0.0f32, player.pos.y - motion.last_ground_y)
+        let sh_rad = std.f32.max(0.24f32, 0.52f32 * sc - alt * 0.04f32)
+        mesh_contact_shadow(mut r, cam, light, player.pos.x, motion.last_ground_y, player.pos.z, sh_rad, tick)
+    }
+
+    let com_y = 0.70f32 * sc
+    let root = if player.roll_timer > 0u8 {
+        let frac = (ROLL_DURATION_FRAMES - player.roll_timer).to_f32() / ROLL_DURATION_FRAMES.to_f32()
+        mesh_base_yaw_pitch(player.pos, player.yaw, com_y, -(frac * std.f32.TAU))
+    } else if motion.loco is .Backflip {
+        let frac = (BACKFLIP_DURATION_FRAMES.to_f32() - motion.action_timer.to_f32()) / BACKFLIP_DURATION_FRAMES.to_f32()
+        mesh_base_yaw_pitch(player.pos, player.yaw, com_y, frac * std.f32.TAU)
+    } else {
+        mesh_base_yaw(player.pos, player.yaw)
+    }
+
+    let (swing, _) = std.f32.sin_cos(player.stride_phase)
+    let leg_ang = if player.on_epona { 0.0f32 } else { swing * 0.48f32 }
+
+    // Torso & Belt Trim
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 0.78f32 * sc, 0.0f32, 0.24f32 * sc, 0.30f32 * sc, 0.16f32 * sc, tunic_col, tick)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 0.56f32 * sc, 0.0f32, 0.25f32 * sc, 0.05f32 * sc, 0.17f32 * sc, tunic_trim, tick)
+    // Head, Hair Bangs & Iconic Swept-Back Pointed Cap (pyramid!)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.24f32 * sc, 0.0f32, 0.18f32 * sc, 0.18f32 * sc, 0.18f32 * sc, skin_col, tick)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.38f32 * sc, -0.10f32 * sc, 0.19f32 * sc, 0.06f32 * sc, 0.11f32 * sc, hair_col, tick)
+    mesh_pyramid_part_ex(mut r, cam, light, root, 0.0f32, 1.40f32 * sc, 0.04f32 * sc, 1u8, 0.45f32, 0.21f32 * sc, 0.56f32 * sc, 0.22f32 * sc, 0.38f32 * sc, tunic_col, .Solid, 4u16, 0u8, tick)
+
+    // Arms & Legs (with Hover Boots gold wing trim!)
+    mesh_box_rot(mut r, cam, light, root, -0.31f32 * sc, 0.80f32 * sc, 0.0f32, 1u8, -leg_ang * 0.85f32, 0.08f32 * sc, 0.22f32 * sc, 0.08f32 * sc, tunic_col, tick)
+    mesh_box_rot(mut r, cam, light, root, 0.31f32 * sc, 0.80f32 * sc, 0.0f32, 1u8, leg_ang * 0.85f32, 0.08f32 * sc, 0.22f32 * sc, 0.08f32 * sc, tunic_col, tick)
+    mesh_box_rot(mut r, cam, light, root, -0.12f32 * sc, 0.26f32 * sc, 0.0f32, 1u8, leg_ang, 0.09f32 * sc, 0.24f32 * sc, 0.10f32 * sc, boot_col, tick)
+    mesh_box_rot(mut r, cam, light, root, 0.12f32 * sc, 0.26f32 * sc, 0.0f32, 1u8, -leg_ang, 0.09f32 * sc, 0.24f32 * sc, 0.10f32 * sc, boot_col, tick)
+
+    // Left-hand Sword (Kokiri / Master / Giant's Knife / Broken / Biggoron!)
+    let slash_rot = if player.sword_timer > 0u8 {
+        (player.sword_timer.to_f32() - 7.0f32) * 0.25f32
+    } else {
+        0.0f32
+    }
+    let (blade_len, blade_w, blade_col, hilt_col) = if eq_sword == 3u8 {
+        if knife_broken {
+            (0.24f32 * sc, 0.06f32 * sc, pack_rgba(196u32, 202u32, 214u32, 255u32), pack_rgba(202u32, 134u32, 52u32, 255u32))
+        } else {
+            (0.76f32 * sc, 0.07f32 * sc, pack_rgba(244u32, 224u32, 152u32, 255u32), COL_GOLD)
+        }
+    } else if eq_sword == 2u8 {
+        (0.56f32 * sc, 0.05f32 * sc, pack_rgba(218u32, 236u32, 255u32, 255u32), pack_rgba(62u32, 88u32, 214u32, 255u32))
+    } else {
+        (0.38f32 * sc, 0.04f32 * sc, pack_rgba(216u32, 226u32, 238u32, 255u32), pack_rgba(68u32, 162u32, 64u32, 255u32))
+    }
+    let sw_ox = -0.34f32 * sc
+    let sw_oy = 0.80f32 * sc
+    let sw_oz = -0.34f32 * sc
+    mesh_box_rot(mut r, cam, light, root, sw_ox, sw_oy, sw_oz, 2u8, slash_rot, blade_w, 0.04f32 * sc, blade_len, blade_col, tick)
+    let (sl_s, sl_c) = std.f32.sin_cos(slash_rot)
+    let gd_z = blade_len * 0.72f32
+    mesh_box_rot(mut r, cam, light, root, sw_ox + sl_s * gd_z, sw_oy, sw_oz + sl_c * gd_z, 2u8, slash_rot, blade_w * 2.6f32, 0.06f32 * sc, 0.05f32 * sc, hilt_col, tick)
+    if player.sword_timer > 0u8 {
+        // Translucent bright slash arc ribbon
+        let a0 = mesh_base_pt(root, -0.65f32 * sc, 0.86f32 * sc, -0.35f32 * sc)
+        let a1 = mesh_base_pt(root, 0.35f32 * sc, 0.86f32 * sc, -0.85f32 * sc)
+        let a2 = mesh_base_pt(root, 0.25f32 * sc, 0.78f32 * sc, -0.52f32 * sc)
+        let a3 = mesh_base_pt(root, -0.35f32 * sc, 0.78f32 * sc, -0.25f32 * sc)
+        mesh_quad_ds(mut r, cam, light, a0, a1, a2, a3, COL_WHITE, .Solid, 2u8, true, tick)
+    }
+
+    // Right-hand Shield (Deku wood / Hylian blue+red / Mirror crimson+silver)
+    let (sh_col, sh_rim, sh_h) = if eq_shield == 3u8 {
+        (pack_rgba(218u32, 224u32, 238u32, 255u32), pack_rgba(212u32, 54u32, 62u32, 255u32), 0.28f32 * sc)
+    } else if eq_shield == 2u8 {
+        (pack_rgba(44u32, 86u32, 206u32, 255u32), pack_rgba(214u32, 58u32, 58u32, 255u32), 0.26f32 * sc)
+    } else {
+        (pack_rgba(164u32, 106u32, 54u32, 255u32), pack_rgba(216u32, 174u32, 74u32, 255u32), 0.22f32 * sc)
+    }
+    let (sh_ox, sh_oy, sh_oz) = if player.shield_up {
+        (0.16f32 * sc, 0.84f32 * sc, -0.36f32 * sc)
+    } else {
+        (0.32f32 * sc, 0.78f32 * sc, 0.04f32 * sc)
+    }
+    mesh_box_local(mut r, cam, light, root, sh_ox, sh_oy, sh_oz, 0.18f32 * sc, sh_h, 0.04f32 * sc, sh_col, tick)
+    mesh_box_local(mut r, cam, light, root, sh_ox, sh_oy + 0.04f32 * sc, sh_oz - 0.04f32 * sc, 0.10f32 * sc, sh_h * 0.45f32, 0.02f32 * sc, sh_rim, tick)
+
+    // Navi Companion Fairy (orbits near Link's right shoulder; reflects active Z-Target color!)
+    let navi_ang = tick.to_f32() * 0.06f32
+    let (ns, nc) = std.f32.sin_cos(navi_ang)
+    let navi_pos = Vec3.new(
+        player.pos.x + 0.56f32 * sc + nc * 0.18f32,
+        player.pos.y + 1.56f32 * sc + ns * 0.10f32,
+        player.pos.z + 0.12f32 * sc + ns * 0.14f32,
+    )
+    let navi_col = if !(cam_st.z_navi is .Off) {
+        cam_st.z_navi.color_rgba()
+    } else {
+        pack_rgba(148u32, 238u32, 255u32, 255u32)
+    }
+    r.push_billboard(cam, navi_pos, 0.16f32, 0.16f32, navi_col, 2u16, 1u16)
+    let wing_flap = ns * 0.08f32
+    mesh_quad_ds(
+        mut r, cam, light,
+        Vec3.new(navi_pos.x, navi_pos.y, navi_pos.z),
+        Vec3.new(navi_pos.x - 0.18f32, navi_pos.y + 0.10f32 + wing_flap, navi_pos.z),
+        Vec3.new(navi_pos.x - 0.14f32, navi_pos.y - 0.08f32, navi_pos.z),
+        Vec3.new(navi_pos.x, navi_pos.y - 0.02f32, navi_pos.z),
+        COL_WHITE, .Solid, 2u8, true, tick
+    )
+    mesh_quad_ds(
+        mut r, cam, light,
+        Vec3.new(navi_pos.x, navi_pos.y, navi_pos.z),
+        Vec3.new(navi_pos.x + 0.18f32, navi_pos.y + 0.10f32 + wing_flap, navi_pos.z),
+        Vec3.new(navi_pos.x + 0.14f32, navi_pos.y - 0.08f32, navi_pos.z),
+        Vec3.new(navi_pos.x, navi_pos.y - 0.02f32, navi_pos.z),
+        COL_WHITE, .Solid, 2u8, true, tick
+    )
+}
+
+// ============================================================================
+// 2. EPONA (Distinct Head/Snout/Ears/Neck/Body/Saddle/Mane/Tail/4 Legs)
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_epona(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, ep: EponaState, ground_y: f32, tick: u32) {
+    let coat = pack_rgba(162u32, 74u32, 42u32, 255u32)
+    let mane = pack_rgba(238u32, 232u32, 218u32, 255u32)
+    let saddle = pack_rgba(92u32, 54u32, 32u32, 255u32)
+    let hoof = pack_rgba(52u32, 40u32, 34u32, 255u32)
+
+    mesh_contact_shadow(mut r, cam, light, ep.pos.x, ground_y, ep.pos.z, 1.15f32, tick)
+    let root = mesh_base_yaw(ep.pos, ep.yaw)
+    let (swing, _) = std.f32.sin_cos(ep.stride_phase)
+    let leg_a = swing * 0.55f32
+
+    // Body & Saddle Blanket
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.05f32, 0.0f32, 0.44f32, 0.36f32, 0.92f32, coat, tick)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.44f32, 0.04f32, 0.40f32, 0.07f32, 0.38f32, saddle, tick)
+    // Arched Neck, Head, Snout, Ears, White Mane & Swishing Tail
+    mesh_box_rot(mut r, cam, light, root, 0.0f32, 1.54f32, -0.80f32, 1u8, 0.28f32, 0.22f32, 0.38f32, 0.22f32, coat, tick)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.90f32, -1.10f32, 0.18f32, 0.16f32, 0.32f32, coat, tick)
+    mesh_pyramid_local_ex(mut r, cam, light, root, -0.10f32, 2.05f32, -0.96f32, 0.06f32, 0.18f32, 0.06f32, 0.0f32, coat, .Solid, 4u16, 0u8, tick)
+    mesh_pyramid_local_ex(mut r, cam, light, root, 0.10f32, 2.05f32, -0.96f32, 0.06f32, 0.18f32, 0.06f32, 0.0f32, coat, .Solid, 4u16, 0u8, tick)
+    mesh_box_local(mut r, cam, light, root, 0.0f32, 1.72f32, -0.66f32, 0.10f32, 0.32f32, 0.12f32, mane, tick)
+    mesh_box_rot(mut r, cam, light, root, 0.0f32, 1.00f32, 1.04f32, 1u8, -0.22f32 + swing * 0.14f32, 0.10f32, 0.34f32, 0.12f32, mane, tick)
+    // 4 Stride-Animated Legs
+    mesh_box_rot(mut r, cam, light, root, -0.28f32, 0.42f32, -0.62f32, 1u8, leg_a, 0.10f32, 0.42f32, 0.10f32, hoof, tick)
+    mesh_box_rot(mut r, cam, light, root, 0.28f32, 0.42f32, -0.62f32, 1u8, -leg_a, 0.10f32, 0.42f32, 0.10f32, hoof, tick)
+    mesh_box_rot(mut r, cam, light, root, -0.28f32, 0.42f32, 0.62f32, 1u8, -leg_a, 0.10f32, 0.42f32, 0.10f32, hoof, tick)
+    mesh_box_rot(mut r, cam, light, root, 0.28f32, 0.42f32, 0.62f32, 1u8, leg_a, 0.10f32, 0.42f32, 0.10f32, hoof, tick)
+}
+
+// ============================================================================
+// 3. ALL 21 OVERWORLD REGION LANDMARKS (ZoneId 0..=20)
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_overworld_landmark(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, zone_id: u16, era: u8, tick: u32) {
+    if !mesh_landmark_budget_ok(r, 48u32) {
+        return
+    }
+    let bark = pack_rgba(116u32, 74u32, 42u32, 255u32)
+    let leaf = pack_rgba(52u32, 152u32, 66u32, 255u32)
+    let stone = pack_rgba(176u32, 172u32, 162u32, 255u32)
+    let obsidian = pack_rgba(44u32, 36u32, 54u32, 255u32)
+    let sand = pack_rgba(218u32, 186u32, 126u32, 255u32)
+    let ice = pack_rgba(148u32, 224u32, 252u32, 255u32)
+    let crimson = pack_rgba(208u32, 48u32, 44u32, 255u32)
+
+    match zone_id {
+        0u16 => {
+            // Kokiri Forest: Great Deku Tree brow off East-North side (leaves center N sky open above y=5.5m!)
+            mesh_box_world_ex(mut r, cam, light, 13.5f32, 2.2f32, -14.5f32, 2.2f32, 2.4f32, 2.0f32, bark, .WoodPlank, 0u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 13.5f32, 4.4f32, -14.5f32, 3.6f32, 3.8f32, 3.2f32, leaf, .Grass, 0u16, 0u8, tick)
+        }
+        1u16 => {
+            // Lost Woods: overhead mossy log canopy beams
+            mesh_box_world_ex(mut r, cam, light, -6.0f32, 4.2f32, -8.5f32, 1.0f32, 0.45f32, 3.8f32, bark, .WoodPlank, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 6.0f32, 4.2f32, -8.5f32, 1.0f32, 0.45f32, 3.8f32, bark, .WoodPlank, 0u16, 0u8, tick)
+        }
+        2u16 => {
+            // Sacred Forest Meadow: ancient ruin pillars + golden altar arch
+            mesh_box_world_ex(mut r, cam, light, -4.5f32, 2.4f32, -12.0f32, 0.7f32, 2.4f32, 0.7f32, stone, .StoneTile, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 4.5f32, 2.4f32, -12.0f32, 0.7f32, 2.4f32, 0.7f32, stone, .StoneTile, 0u16, 0u8, tick)
+        }
+        3u16 => {
+            // Hyrule Field: Death Mountain distant volcano + Hyrule/Ganon Castle spire
+            mesh_pyramid_world_ex(mut r, cam, light, 18.0f32, 0.0f32, -28.0f32, 9.0f32, 16.0f32, 8.0f32, pack_rgba(128u32, 84u32, 68u32, 255u32), .StoneTile, 0u16, 0u8, tick)
+            let c_col = if era == ERA_ADULT { obsidian } else { pack_rgba(226u32, 224u32, 232u32, 255u32) }
+            mesh_pyramid_world_ex(mut r, cam, light, -8.0f32, 0.0f32, -30.0f32, 4.5f32, 18.0f32, 4.5f32, c_col, .Brick, 0u16, 0u8, tick)
+        }
+        4u16 => {
+            // Lon Lon Ranch: twin barn silos & red roof peak
+            mesh_box_world_ex(mut r, cam, light, -9.0f32, 2.8f32, -11.0f32, 1.6f32, 2.8f32, 1.6f32, stone, .Brick, 0u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, -9.0f32, 5.6f32, -11.0f32, 1.9f32, 2.2f32, 1.9f32, crimson, .WoodPlank, 0u16, 0u8, tick)
+        }
+        5u16 => {
+            // Castle Town Market: colorful awning (Child) / broken jagged spire (Adult)
+            let top_col = if era == ERA_ADULT { obsidian } else { pack_rgba(224u32, 178u32, 56u32, 255u32) }
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 2.2f32, -12.0f32, 2.8f32, 4.2f32, 2.4f32, top_col, .Brick, 0u16, 0u8, tick)
+        }
+        6u16 => {
+            // Temple of Time: Triforce golden light shaft over Master Sword pedestal
+            mesh_quad_ds(mut r, cam, light, Vec3.new(-1.8f32, 0.0f32, -9.0f32), Vec3.new(1.8f32, 0.0f32, -9.0f32), Vec3.new(1.2f32, 9.5f32, -9.0f32), Vec3.new(-1.2f32, 9.5f32, -9.0f32), COL_GOLD, .Solid, 2u8, true, tick)
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, 0.6f32, -9.0f32, 1.4f32, 0.6f32, 1.0f32, stone, .CheckerTemple, 0u16, 0u8, tick)
+        }
+        7u16 => {
+            // Hyrule Castle / Ganon's Castle Exterior
+            if era == ERA_ADULT {
+                mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 3.0f32, -15.0f32, 4.2f32, 14.0f32, 4.2f32, obsidian, .ShadowMiasma, 0u16, 0u8, tick)
+                mesh_box_world_ex(mut r, cam, light, 0.0f32, 1.0f32, -15.0f32, 5.8f32, 0.4f32, 5.8f32, pack_rgba(240u32, 76u32, 26u32, 255u32), .LavaAnim, 2u16, 0u8, tick)
+            } else {
+                mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 3.2f32, -15.0f32, 3.6f32, 10.5f32, 3.6f32, pack_rgba(232u32, 230u32, 238u32, 255u32), .Brick, 0u16, 0u8, tick)
+            }
+        }
+        8u16 => {
+            // Kakariko Village: rotating windmill sail cross
+            let spin = tick.to_f32() * 0.025f32
+            let id = mesh_base_identity()
+            mesh_box_part_ex(mut r, cam, light, id, 0.0f32, 5.6f32, -12.0f32, 3u8, spin, 3.6f32, 0.35f32, 0.16f32, pack_rgba(232u32, 224u32, 200u32, 255u32), .WoodPlank, 4u16, 0u8, tick)
+            mesh_box_part_ex(mut r, cam, light, id, 0.0f32, 5.6f32, -12.0f32, 3u8, spin, 0.35f32, 3.6f32, 0.16f32, pack_rgba(232u32, 224u32, 200u32, 255u32), .WoodPlank, 4u16, 0u8, tick)
+        }
+        9u16 => {
+            // Kakariko Graveyard: Royal Tomb Triforce plinth
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, 1.8f32, -13.0f32, 2.2f32, 1.8f32, 1.0f32, stone, .StoneTile, 0u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 3.6f32, -13.0f32, 1.6f32, 1.6f32, 0.8f32, COL_GOLD, .Solid, 2u16, 0u8, tick)
+        }
+        10u16 => {
+            // Death Mountain Trail: smoking volcano ridge peak
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 0.0f32, -18.0f32, 7.5f32, 14.0f32, 6.5f32, pack_rgba(138u32, 74u32, 54u32, 255u32), .Brick, 0u16, 0u8, tick)
+            r.push_billboard(cam, Vec3.new(0.0f32, 15.2f32, -18.0f32), 2.8f32, 1.6f32, pack_rgba(220u32, 210u32, 202u32, 255u32), 0u16, 1u16)
+        }
+        11u16 => {
+            // Goron City: giant swaying ruby urn
+            let (sw, _) = std.f32.sin_cos(tick.to_f32() * 0.03f32)
+            mesh_box_world_ex(mut r, cam, light, sw * 0.6f32, 3.4f32, -10.0f32, 1.8f32, 1.6f32, 1.8f32, pack_rgba(196u32, 68u32, 46u32, 255u32), .Brick, 4u16, 0u8, tick)
+        }
+        12u16 => {
+            // Death Mountain Crater: jagged caldera lava spire
+            mesh_pyramid_world_ex(mut r, cam, light, -6.0f32, -1.0f32, -14.0f32, 3.2f32, 9.5f32, 3.2f32, pack_rgba(88u32, 32u32, 24u32, 255u32), .LavaAnim, 0u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 6.0f32, -1.0f32, -14.0f32, 3.2f32, 8.0f32, 3.2f32, pack_rgba(88u32, 32u32, 24u32, 255u32), .LavaAnim, 0u16, 0u8, tick)
+        }
+        13u16 => {
+            // Zora's River: twin cascading waterfall chutes
+            mesh_quad_ds(mut r, cam, light, Vec3.new(-3.0f32, 0.0f32, -14.0f32), Vec3.new(3.0f32, 0.0f32, -14.0f32), Vec3.new(3.0f32, 8.0f32, -14.0f32), Vec3.new(-3.0f32, 8.0f32, -14.0f32), pack_rgba(64u32, 178u32, 242u32, 255u32), .WaterAnim, 0u8, false, tick)
+        }
+        14u16 => {
+            // Zora's Domain: curved teal arch or Adult glacial crystals
+            if era == ERA_ADULT {
+                mesh_pyramid_world_ex(mut r, cam, light, -5.0f32, 0.0f32, -11.0f32, 1.6f32, 6.2f32, 1.6f32, ice, .IceCrystal, 4u16, 1u8, tick)
+                mesh_pyramid_world_ex(mut r, cam, light, 5.0f32, 0.0f32, -11.0f32, 1.6f32, 6.2f32, 1.6f32, ice, .IceCrystal, 4u16, 1u8, tick)
+            } else {
+                mesh_box_world_ex(mut r, cam, light, 0.0f32, 4.4f32, -11.0f32, 5.8f32, 0.7f32, 1.2f32, pack_rgba(78u32, 168u32, 198u32, 255u32), .StoneTile, 0u16, 0u8, tick)
+            }
+        }
+        15u16 => {
+            // Zora's Fountain: floating icebergs
+            mesh_pyramid_world_ex(mut r, cam, light, -6.0f32, 0.0f32, -12.0f32, 2.4f32, 4.2f32, 2.4f32, ice, .IceCrystal, 4u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 6.0f32, 0.0f32, -10.0f32, 2.2f32, 3.8f32, 2.2f32, ice, .IceCrystal, 4u16, 0u8, tick)
+        }
+        16u16 => {
+            // Lake Hylia: central island stump + submerged Water Temple beacon
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, 1.8f32, -10.0f32, 1.0f32, 1.8f32, 1.0f32, bark, .WoodPlank, 0u16, 0u8, tick)
+            r.push_billboard(cam, Vec3.new(0.0f32, 0.5f32, -14.0f32), 1.4f32, 1.4f32, pack_rgba(64u32, 196u32, 255u32, 255u32), 0u16, 1u16)
+        }
+        17u16 => {
+            // Gerudo Valley: canyon bridge pylons
+            mesh_box_world_ex(mut r, cam, light, -4.8f32, 2.2f32, -4.0f32, 0.7f32, 2.2f32, 0.7f32, bark, .WoodPlank, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 4.8f32, 2.2f32, -4.0f32, 0.7f32, 2.2f32, 0.7f32, bark, .WoodPlank, 0u16, 0u8, tick)
+        }
+        18u16 => {
+            // Gerudo's Fortress: desert watchtower + crimson banner
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, 3.6f32, -13.0f32, 2.8f32, 3.6f32, 2.4f32, sand, .Brick, 0u16, 0u8, tick)
+            mesh_quad_ds(mut r, cam, light, Vec3.new(-0.8f32, 3.2f32, -10.5f32), Vec3.new(0.8f32, 3.2f32, -10.5f32), Vec3.new(0.8f32, 6.2f32, -10.5f32), Vec3.new(-0.8f32, 6.2f32, -10.5f32), crimson, .Solid, 0u8, false, tick)
+        }
+        19u16 => {
+            // Haunted Wasteland: weathered guide obelisk
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 0.0f32, -12.0f32, 1.5f32, 7.2f32, 1.5f32, sand, .Sand, 0u16, 0u8, tick)
+        }
+        20u16 => {
+            // Desert Colossus: monumental seated Spirit Goddess statue
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, 3.4f32, -14.0f32, 2.8f32, 3.4f32, 2.2f32, sand, .StoneTile, 0u16, 0u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 6.8f32, -14.0f32, 1.9f32, 3.2f32, 1.8f32, COL_GOLD, .Solid, 0u16, 0u8, tick)
+        }
+        _ => {}
+    }
+}
+
+// ============================================================================
+// 4. ALL 12 DUNGEONS & TEMPLES LANDMARKS (ZoneId 21..=32)
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_dungeon_landmark(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, zone_id: u16, room_id: u8, dungeon: DungeonRuntime, tick: u32) {
+    if !mesh_landmark_budget_ok(r, 40u32) {
+        return
+    }
+    let _ = room_id
+    let bark = pack_rgba(104u32, 72u32, 42u32, 255u32)
+    let web = pack_rgba(222u32, 226u32, 214u32, 255u32)
+    let ruby = pack_rgba(246u32, 72u32, 36u32, 255u32)
+    let rib = pack_rgba(218u32, 152u32, 148u32, 255u32)
+    let ice = pack_rgba(136u32, 228u32, 255u32, 255u32)
+    let dark = pack_rgba(52u32, 46u32, 68u32, 255u32)
+    let gold = COL_GOLD
+    let id = mesh_base_identity()
+
+    match zone_id {
+        21u16 => {
+            // Great Deku Tree: bark ribs + translucent spiderweb
+            mesh_box_world_ex(mut r, cam, light, -4.8f32, 2.4f32, -6.0f32, 0.55f32, 2.4f32, 0.55f32, bark, .WoodPlank, 0u16, 0u8, tick)
+            mesh_quad_ds(mut r, cam, light, Vec3.new(-1.8f32, 0.08f32, -1.8f32), Vec3.new(1.8f32, 0.08f32, -1.8f32), Vec3.new(1.8f32, 0.08f32, -4.8f32), Vec3.new(-1.8f32, 0.08f32, -4.8f32), web, .Solid, 1u8, false, tick)
+        }
+        22u16 => {
+            // Dodongo's Cavern: dragon skull eye glow & horn crest
+            r.push_billboard(cam, Vec3.new(-1.8f32, 3.0f32, -7.0f32), 0.55f32, 0.55f32, ruby, 0u16, 1u16)
+            r.push_billboard(cam, Vec3.new(1.8f32, 3.0f32, -7.0f32), 0.55f32, 0.55f32, ruby, 0u16, 1u16)
+            mesh_pyramid_world_ex(mut r, cam, light, 0.0f32, 3.4f32, -7.2f32, 1.6f32, 1.4f32, 0.9f32, pack_rgba(182u32, 166u32, 142u32, 255u32), .StoneTile, 0u16, 0u8, tick)
+        }
+        23u16 => {
+            // Jabu-Jabu's Belly: organic curved rib pillars
+            mesh_box_part_ex(mut r, cam, light, id, -4.5f32, 2.2f32, -5.0f32, 3u8, -0.28f32, 0.48f32, 2.4f32, 0.48f32, rib, .Solid, 4u16, 0u8, tick)
+            mesh_box_part_ex(mut r, cam, light, id, 4.5f32, 2.2f32, -5.0f32, 3u8, 0.28f32, 0.48f32, 2.4f32, 0.48f32, rib, .Solid, 4u16, 0u8, tick)
+        }
+        24u16 => {
+            // Ice Cavern: faceted cyan crystal pillars
+            mesh_pyramid_world_ex(mut r, cam, light, -4.2f32, 0.0f32, -6.2f32, 1.0f32, 4.4f32, 1.0f32, ice, .IceCrystal, 4u16, 1u8, tick)
+            mesh_pyramid_world_ex(mut r, cam, light, 4.2f32, 0.0f32, -6.2f32, 1.0f32, 4.4f32, 1.0f32, ice, .IceCrystal, 4u16, 1u8, tick)
+        }
+        25u16 => {
+            // Bottom of the Well: grim dark stone arch
+            mesh_box_world_ex(mut r, cam, light, -3.8f32, 2.2f32, -6.2f32, 0.55f32, 2.2f32, 0.55f32, dark, .StoneTile, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 3.8f32, 2.2f32, -6.2f32, 0.55f32, 2.2f32, 0.55f32, dark, .StoneTile, 0u16, 0u8, tick)
+        }
+        26u16 => {
+            // Forest Temple: mossy courtyard arch frame
+            let skew = if dungeon.twisted_mask != 0u8 { 0.0f32 } else { 0.14f32 }
+            mesh_box_part_ex(mut r, cam, light, id, 0.0f32, 4.2f32, -6.2f32, 3u8, skew, 4.6f32, 0.45f32, 0.7f32, pack_rgba(72u32, 118u32, 74u32, 255u32), .StoneTile, 0u16, 0u8, tick)
+        }
+        27u16 => {
+            // Fire Temple: iron cage bar silhouettes & magma glow
+            mesh_box_world_ex(mut r, cam, light, -3.8f32, 2.2f32, -5.8f32, 0.28f32, 2.2f32, 0.28f32, pack_rgba(78u32, 68u32, 64u32, 255u32), .Solid, 4u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 3.8f32, 2.2f32, -5.8f32, 0.28f32, 2.2f32, 0.28f32, pack_rgba(78u32, 68u32, 64u32, 255u32), .Solid, 4u16, 0u8, tick)
+            r.push_billboard(cam, Vec3.new(0.0f32, 1.4f32, -5.8f32), 0.75f32, 0.75f32, ruby, 0u16, 1u16)
+        }
+        28u16 => {
+            // Water Temple: central column ring showing live water level
+            let wy = dungeon_water_surface_y(dungeon.water_level) + 0.35f32
+            mesh_box_world_ex(mut r, cam, light, 0.0f32, wy, -5.8f32, 2.2f32, 0.32f32, 2.2f32, pack_rgba(64u32, 186u32, 232u32, 255u32), .WaterAnim, 4u16, 0u8, tick)
+        }
+        29u16 => {
+            // Shadow Temple: obsidian pillars + glowing ferry lantern
+            mesh_box_world_ex(mut r, cam, light, -4.0f32, 2.6f32, -6.2f32, 0.55f32, 2.6f32, 0.55f32, dark, .ShadowMiasma, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 4.0f32, 2.6f32, -6.2f32, 0.55f32, 2.6f32, 0.55f32, dark, .ShadowMiasma, 0u16, 0u8, tick)
+            r.push_billboard(cam, Vec3.new(0.0f32, 2.8f32, -5.8f32), 0.6f32, 0.6f32, pack_rgba(196u32, 92u32, 248u32, 255u32), 0u16, 1u16)
+        }
+        30u16 => {
+            // Spirit Temple: colossus crest + mirror sunlight shaft
+            mesh_quad_ds(mut r, cam, light, Vec3.new(-1.1f32, 0.1f32, -6.2f32), Vec3.new(1.1f32, 0.1f32, -6.2f32), Vec3.new(0.8f32, 6.2f32, -6.2f32), Vec3.new(-0.8f32, 6.2f32, -6.2f32), gold, .Solid, 2u8, true, tick)
+        }
+        31u16 => {
+            // Gerudo's Training Ground: twin torch arena pillars
+            mesh_box_world_ex(mut r, cam, light, -4.4f32, 2.0f32, -5.4f32, 0.5f32, 2.0f32, 0.5f32, pack_rgba(198u32, 162u32, 108u32, 255u32), .Brick, 0u16, 0u8, tick)
+            mesh_box_world_ex(mut r, cam, light, 4.4f32, 2.0f32, -5.4f32, 0.5f32, 2.0f32, 0.5f32, pack_rgba(198u32, 162u32, 108u32, 255u32), .Brick, 0u16, 0u8, tick)
+        }
+        32u16 => {
+            // Ganon's Castle: 6 Elemental Sage Barrier Prisms (driven live by dungeon.sage_barriers_mask!)
+            let b_cols: [u32; 6] = [
+                pack_rgba(58u32, 212u32, 86u32, 255u32),
+                pack_rgba(58u32, 152u32, 246u32, 255u32),
+                pack_rgba(182u32, 72u32, 242u32, 255u32),
+                pack_rgba(244u32, 74u32, 46u32, 255u32),
+                COL_GOLD,
+                pack_rgba(246u32, 162u32, 48u32, 255u32),
+            ]
+            let bi: u8 = 0u8
+            while bi < 6u8 {
+                let dispelled = (dungeon.sage_barriers_mask & (1u8 << bi)) != 0u8
+                if !dispelled {
+                    let ang = bi.to_f32() * (std.f32.TAU / 6.0f32)
+                    let (sa, ca) = std.f32.sin_cos(ang)
+                    r.push_billboard(cam, Vec3.new(sa * 4.5f32, 2.2f32, -3.5f32 + ca * 4.5f32), 0.72f32, 0.92f32, b_cols[bi.to_u64()], 2u16, 1u16)
+                }
+                bi += 1u8
+            }
+        }
+        _ => {}
+    }
+}
+
+// ============================================================================
+// 5. ENEMY BESTIARY SILHOUETTES (Compact 14..26 tris each)
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_enemy(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, e: EnemyActor, tick: u32) {
+    let (_, _, _, rad, base_col) = enemy_base_stats(e.kind, e.miniboss_id, 10u16)
+    let col = if e.hurt_timer > 0u8 {
+        COL_WHITE
+    } else if (e.flags & EFLAG_ICE_FROZEN) != 0u8 && e.kind != ENEMY_ICE_KEESE && e.kind != ENEMY_FREEZARD {
+        pack_rgba(148u32, 232u32, 255u32, 255u32)
+    } else {
+        base_col
+    }
+    let root = mesh_base_yaw(e.pos, e.yaw)
+    let (bob, _) = std.f32.sin_cos(tick.to_f32() * 0.12f32 + e.pos.x)
+    mesh_contact_shadow(mut r, cam, light, e.pos.x, e.pos.y, e.pos.z, rad * 0.95f32, tick)
+
+    if e.kind == ENEMY_KEESE || e.kind == ENEMY_FIRE_KEESE || e.kind == ENEMY_ICE_KEESE {
+        // Winged flying bat silhouette
+        let wy = 1.15f32 + bob * 0.25f32
+        mesh_box_local(mut r, cam, light, root, 0.0f32, wy, 0.0f32, 0.22f32, 0.18f32, 0.20f32, col, tick)
+        let wf = bob * 0.28f32
+        mesh_quad_ds(mut r, cam, light, e.pos, Vec3.new(e.pos.x - 0.72f32, e.pos.y + wy + wf, e.pos.z), Vec3.new(e.pos.x - 0.45f32, e.pos.y + wy - 0.20f32, e.pos.z), Vec3.new(e.pos.x, e.pos.y + wy, e.pos.z), col, .Solid, 0u8, false, tick)
+        mesh_quad_ds(mut r, cam, light, e.pos, Vec3.new(e.pos.x + 0.72f32, e.pos.y + wy + wf, e.pos.z), Vec3.new(e.pos.x + 0.45f32, e.pos.y + wy - 0.20f32, e.pos.z), Vec3.new(e.pos.x, e.pos.y + wy, e.pos.z), col, .Solid, 0u8, false, tick)
+    } else if e.kind == ENEMY_SKULLTULA || e.kind == ENEMY_GOLD_SKULLTULA || e.kind == ENEMY_SKULLWALLTULA {
+        // Spider carapace + angled legs + metallic glow for Gold Skulltula
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 0.65f32, 0.0f32, rad * 0.72f32, 0.36f32, rad * 0.72f32, col, tick)
+        mesh_quad_ds(mut r, cam, light, Vec3.new(e.pos.x - rad * 1.15f32, e.pos.y + 0.22f32, e.pos.z), Vec3.new(e.pos.x + rad * 1.15f32, e.pos.y + 0.22f32, e.pos.z), Vec3.new(e.pos.x + rad * 0.75f32, e.pos.y + 0.78f32, e.pos.z), Vec3.new(e.pos.x - rad * 0.75f32, e.pos.y + 0.78f32, e.pos.z), pack_rgba(52u32, 42u32, 34u32, 255u32), .Solid, 0u8, false, tick)
+        if e.kind == ENEMY_GOLD_SKULLTULA {
+            r.push_billboard(cam, Vec3.new(e.pos.x, e.pos.y + 0.95f32, e.pos.z), 0.35f32, 0.35f32, COL_GOLD, 2u16, 1u16)
+        }
+    } else if e.kind == ENEMY_POE || e.kind == ENEMY_BIG_POE || e.kind == ENEMY_POE_SISTER || e.kind == ENEMY_BUBBLE {
+        // Floating hooded cloak cone + glowing lantern billboard
+        mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 0.35f32 + bob * 0.16f32, 0.0f32, rad * 0.72f32, 1.45f32, rad * 0.72f32, 0.0f32, col, .ShadowMiasma, 4u16, 1u8, tick)
+        r.push_billboard(cam, Vec3.new(e.pos.x + 0.45f32, e.pos.y + 1.05f32 + bob * 0.16f32, e.pos.z), 0.32f32, 0.32f32, COL_GOLD, 0u16, 1u16)
+    } else if e.kind == ENEMY_DARK_LINK {
+        // Dark mirrored Link silhouette with crimson eyes
+        let dark = pack_rgba(28u32, 26u32, 44u32, 255u32)
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 0.85f32, 0.0f32, 0.28f32, 0.42f32, 0.20f32, dark, tick)
+        mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 1.38f32, 0.04f32, 0.24f32, 0.56f32, 0.24f32, 0.34f32, dark, .Solid, 4u16, 0u8, tick)
+        r.push_billboard(cam, Vec3.new(e.pos.x, e.pos.y + 1.36f32, e.pos.z + 0.24f32), 0.18f32, 0.10f32, COL_HEART_RED, 0u16, 1u16)
+    } else if e.kind == ENEMY_IRON_KNUCKLE || e.kind == ENEMY_BEAMOS || e.kind == ENEMY_ARMOS {
+        // Heavy armored guardian with shoulder plates & visor
+        let visor = if (e.flags & EFLAG_ARMOR_BROKEN) != 0u8 { COL_HEART_RED } else { COL_GOLD }
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 0.95f32, 0.0f32, rad * 0.72f32, 0.92f32, rad * 0.56f32, col, tick)
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 1.56f32, -0.35f32, rad * 0.42f32, 0.16f32, 0.12f32, visor, tick)
+    } else if e.kind == ENEMY_DEKU_BABA || e.kind == ENEMY_WITHERED_BABA || e.kind == ENEMY_BIG_DEKU_BABA || e.kind == ENEMY_DEKU_SCRUB {
+        // Stalk + toothed snapping head
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 0.42f32, 0.0f32, 0.14f32, 0.42f32, 0.14f32, pack_rgba(62u32, 134u32, 48u32, 255u32), tick)
+        mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 0.85f32 + bob * 0.10f32, 0.0f32, rad * 0.65f32, 0.62f32, rad * 0.65f32, 0.0f32, col, .Solid, 4u16, 0u8, tick)
+    } else {
+        // Bipedal/general undead/reptilian/blob silhouette with head & body distinction
+        mesh_box_local(mut r, cam, light, root, 0.0f32, 0.68f32, 0.0f32, rad * 0.54f32, 0.58f32, rad * 0.44f32, col, tick)
+        mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 1.24f32, 0.0f32, rad * 0.40f32, 0.52f32, rad * 0.40f32, 0.0f32, col, .Solid, 4u16, 0u8, tick)
+    }
+}
+
+// ============================================================================
+// 6. ALL 10 MAJOR BOSSES (Distinct Silhouettes, Limbs, Weak-Point Colors)
+// ============================================================================
+
+@inline(never)
+pub fn mesh_draw_boss(mut r: Rasterizer, cam: CameraBasis, light: SkyLighting, b: BossState, tick: u32) {
+    let (pulse, _) = std.f32.sin_cos(tick.to_f32() * 0.14f32)
+    let flash = b.hurt_timer > 0u8
+    let vuln = b.substate == BSUB_VULNERABLE || b.substate == BSUB_FINAL_BLOW || b.substate == BSUB_VOLLEY_STUNNED
+    let weak_col = if flash { COL_WHITE } else if vuln { COL_GOLD } else { pack_rgba(248u32, 54u32, 54u32, 255u32) }
+    let root = mesh_base_yaw(b.pos, b.yaw)
+
+    mesh_contact_shadow(mut r, cam, light, b.pos.x, b.pos.y, b.pos.z, 2.2f32, tick)
+
+    match b.boss_id {
+        1u8 => {
+            // Queen Gohma: wide carapace + 4 spider legs + giant pulsing eye
+            let body = if flash { COL_WHITE } else { pack_rgba(72u32, 146u32, 62u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 1.35f32, 0.0f32, 1.45f32, 0.65f32, 1.25f32, body, tick)
+            mesh_box_local(mut r, cam, light, root, -1.85f32, 0.65f32, -0.55f32, 0.24f32, 0.65f32, 0.24f32, body, tick)
+            mesh_box_local(mut r, cam, light, root, 1.85f32, 0.65f32, -0.55f32, 0.24f32, 0.65f32, 0.24f32, body, tick)
+            mesh_box_local(mut r, cam, light, root, -1.85f32, 0.65f32, 0.65f32, 0.24f32, 0.65f32, 0.24f32, body, tick)
+            mesh_box_local(mut r, cam, light, root, 1.85f32, 0.65f32, 0.65f32, 0.24f32, 0.65f32, 0.24f32, body, tick)
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 1.45f32, b.pos.z + 1.32f32), 0.72f32, 0.58f32, weak_col, 0u16, 1u16)
+        }
+        2u8 => {
+            // King Dodongo: armored quadruped + back spikes + fiery inhale jaw
+            let armor = if flash { COL_WHITE } else { pack_rgba(176u32, 82u32, 42u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 1.35f32, 0.0f32, 1.55f32, 0.92f32, 1.90f32, armor, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 2.25f32, -0.6f32, 0.62f32, 0.95f32, 0.62f32, 0.0f32, COL_GOLD, .Solid, 4u16, 0u8, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 2.25f32, 0.8f32, 0.55f32, 0.85f32, 0.55f32, 0.0f32, COL_GOLD, .Solid, 4u16, 0u8, tick)
+            let jaw_col = if b.substate == BSUB_INHALE { pack_rgba(255u32, 146u32, 36u32, 255u32) } else { weak_col }
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 1.25f32, b.pos.z + 2.0f32), 0.78f32, 0.65f32, jaw_col, 0u16, 1u16)
+        }
+        3u8 => {
+            // Barinade: central pulsing bio-electric core + live remaining tentacles
+            let core_c = if flash { COL_WHITE } else { pack_rgba(104u32, 198u32, 252u32, 255u32) }
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 1.15f32 + pulse * 0.2f32, 0.0f32, 1.1f32, 2.1f32, 1.1f32, 0.0f32, core_c, .Solid, 4u16, 0u8, tick)
+            let ti: u8 = 0u8
+            while ti < b.hand_l_hp && ti < 3u8 {
+                let off_x = (ti.to_f32() - 1.0f32) * 1.45f32
+                mesh_box_local(mut r, cam, light, root, off_x, 2.4f32, 0.2f32, 0.22f32, 1.1f32, 0.22f32, weak_col, tick)
+                ti += 1u8
+            }
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 1.8f32, b.pos.z + 1.0f32), 0.62f32, 0.62f32, COL_GOLD, 2u16, 1u16)
+        }
+        4u8 => {
+            // Phantom Ganon: floating armored wraith + lance + tattered cape
+            let armor = if flash { COL_WHITE } else { pack_rgba(116u32, 56u32, 168u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 2.0f32 + pulse * 0.25f32, 0.0f32, 0.85f32, 1.25f32, 0.65f32, armor, tick)
+            mesh_quad_ds(mut r, cam, light, Vec3.new(b.pos.x - 1.1f32, b.pos.y + 0.8f32, b.pos.z + 0.7f32), Vec3.new(b.pos.x + 1.1f32, b.pos.y + 0.8f32, b.pos.z + 0.7f32), Vec3.new(b.pos.x + 0.8f32, b.pos.y + 3.0f32, b.pos.z + 0.4f32), Vec3.new(b.pos.x - 0.8f32, b.pos.y + 3.0f32, b.pos.z + 0.4f32), pack_rgba(156u32, 42u32, 72u32, 255u32), .ShadowMiasma, 1u8, false, tick)
+            r.push_billboard(cam, Vec3.new(b.pos.x + 1.1f32, b.pos.y + 2.1f32, b.pos.z + 0.8f32), 0.52f32, 0.52f32, weak_col, 0u16, 1u16)
+        }
+        5u8 => {
+            // Volvagia: undulating crimson dragon + golden flame mane
+            let scale = if flash { COL_WHITE } else { pack_rgba(232u32, 76u32, 28u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 1.5f32, 0.0f32, 0.92f32, 1.25f32, 0.92f32, scale, tick)
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 2.85f32 + pulse * 0.2f32, -0.35f32, 0.78f32, 0.62f32, 1.15f32, scale, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 3.4f32, -0.2f32, 1.05f32, 1.15f32, 0.85f32, 0.35f32, COL_GOLD, .LavaAnim, 4u16, 0u8, tick)
+        }
+        6u8 => {
+            // Morpha: swirling translucent water spire + pulsing red nucleus
+            let wat = pack_rgba(62u32, 178u32, 248u32, 255u32)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 0.1f32, 0.0f32, 1.45f32, 3.2f32 + pulse * 0.4f32, 1.45f32, 0.0f32, wat, .WaterAnim, 4u16, 1u8, tick)
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 1.5f32 + pulse * 0.25f32, b.pos.z + 0.6f32), 0.64f32, 0.64f32, weak_col, 0u16, 1u16)
+        }
+        7u8 => {
+            // Bongo Bongo: floating dark torso + glowing purple Lens eye + 2 independent drumming hands!
+            let body = if flash { COL_WHITE } else { pack_rgba(88u32, 52u32, 138u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 2.2f32, 0.0f32, 1.35f32, 1.15f32, 0.95f32, body, tick)
+            if b.hand_l_hp > 0u8 {
+                mesh_box_local(mut r, cam, light, root, -2.4f32, 1.2f32 + pulse * 0.4f32, 1.0f32, 0.62f32, 0.55f32, 0.62f32, pack_rgba(226u32, 214u32, 198u32, 255u32), tick)
+            }
+            if b.hand_r_hp > 0u8 {
+                mesh_box_local(mut r, cam, light, root, 2.4f32, 1.2f32 - pulse * 0.4f32, 1.0f32, 0.62f32, 0.55f32, 0.62f32, pack_rgba(226u32, 214u32, 198u32, 255u32), tick)
+            }
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 2.3f32, b.pos.z + 1.05f32), 0.72f32, 0.72f32, weak_col, 2u16, 1u16)
+        }
+        8u8 => {
+            // Twinrova: dual Fire (red) & Ice (cyan) halves (Phase 1) or unified radiant crown (Phase 2)
+            let fire_c = pack_rgba(255u32, 92u32, 36u32, 255u32)
+            let ice_c = pack_rgba(92u32, 224u32, 255u32, 255u32)
+            mesh_box_local(mut r, cam, light, root, -0.75f32, 2.0f32 + pulse * 0.2f32, 0.0f32, 0.55f32, 0.95f32, 0.55f32, fire_c, tick)
+            mesh_box_local(mut r, cam, light, root, 0.75f32, 2.0f32 - pulse * 0.2f32, 0.0f32, 0.55f32, 0.95f32, 0.55f32, ice_c, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 0.0f32, 3.0f32, 0.0f32, 0.85f32, 0.85f32, 0.65f32, 0.0f32, weak_col, .Solid, 4u16, 0u8, tick)
+        }
+        9u8 => {
+            // Ganondorf: towering sorcerer + gold pauldrons + billowing crimson cape + electric volley aura
+            let dark = if flash { COL_WHITE } else { pack_rgba(72u32, 38u32, 104u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 1.95f32 + pulse * 0.25f32, 0.0f32, 0.92f32, 1.35f32, 0.62f32, dark, tick)
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 3.0f32 + pulse * 0.25f32, 0.0f32, 1.38f32, 0.34f32, 0.68f32, COL_GOLD, tick)
+            mesh_quad_ds(mut r, cam, light, Vec3.new(b.pos.x - 1.3f32, b.pos.y + 0.6f32, b.pos.z + 0.7f32), Vec3.new(b.pos.x + 1.3f32, b.pos.y + 0.6f32, b.pos.z + 0.7f32), Vec3.new(b.pos.x + 0.9f32, b.pos.y + 3.2f32, b.pos.z + 0.5f32), Vec3.new(b.pos.x - 0.9f32, b.pos.y + 3.2f32, b.pos.z + 0.5f32), pack_rgba(196u32, 32u32, 48u32, 255u32), .Solid, 0u8, false, tick)
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 2.4f32, b.pos.z + 0.95f32), 0.58f32, 0.58f32, weak_col, 2u16, 1u16)
+        }
+        _ => {
+            // Ganon: colossal boar-beast + curved horns + twin greatswords + glowing golden tail weak point
+            let beast = if flash { COL_WHITE } else { pack_rgba(44u32, 38u32, 58u32, 255u32) }
+            mesh_box_local(mut r, cam, light, root, 0.0f32, 1.95f32, 0.0f32, 1.65f32, 1.55f32, 1.25f32, beast, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, -1.15f32, 3.4f32, -0.4f32, 0.35f32, 1.25f32, 0.35f32, -0.4f32, COL_GOLD, .Solid, 4u16, 0u8, tick)
+            mesh_pyramid_local_ex(mut r, cam, light, root, 1.15f32, 3.4f32, -0.4f32, 0.35f32, 1.25f32, 0.35f32, -0.4f32, COL_GOLD, .Solid, 4u16, 0u8, tick)
+            // Twin glowing greatswords
+            mesh_box_local(mut r, cam, light, root, -2.1f32, 1.75f32, -0.95f32, 0.14f32, 0.16f32, 1.45f32, pack_rgba(255u32, 212u32, 128u32, 255u32), tick)
+            mesh_box_local(mut r, cam, light, root, 2.1f32, 1.75f32, -0.95f32, 0.14f32, 0.16f32, 1.45f32, pack_rgba(255u32, 212u32, 128u32, 255u32), tick)
+            // Glowing tail weak point (vulnerable!)
+            r.push_billboard(cam, Vec3.new(b.pos.x, b.pos.y + 1.35f32, b.pos.z + 1.55f32), 0.78f32, 0.78f32, weak_col, 0u16, 1u16)
+        }
+    }
+}

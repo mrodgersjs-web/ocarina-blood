@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o1-flow-clock-liveness
+# Defect: Halve daytime rational clock increment 4096 -> 2048 in advance_day_night_clock (flow.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "clock_230s" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "flow_game_over" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "flow_time_skip") || { echo "FAIL o1-flow-clock-liveness check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.clock_230s_flowing_vs_static_zones (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.clock_230s_flowing_vs_static_zones (ocarina_core/tests/core_raster_tests.blood:1137)
+32768 != 49152
+
+  rerun: blood test ocarina.core.clock_230s_flowing_vs_static_zones --engine native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+FAIL o1-flow-clock-liveness check_failed

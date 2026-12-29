@@ -1,0 +1,15 @@
+# Seeded defect red-proof for o1-flow-transitions
+# Defect: Omit flow_clear_transient_play_state in flow_step_pause Save & Quit branch (flow.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "flow_") || { echo "FAIL o1-flow-transitions check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.flow_minimap_boss_collapse_reset_across_sessions (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.flow_minimap_boss_collapse_reset_across_sessions (ocarina_core/tests/core_raster_tests.blood:2543)
+
+  rerun: blood test ocarina.core.flow_minimap_boss_collapse_reset_across_sessions --engine native
+ocarina.core.flow_transient_state_cleared_across_modes (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.flow_transient_state_cleared_across_modes (ocarina_core/tests/core_raster_tests.blood:1560)
+16 != 0
+
+  rerun: blood test ocarina.core.flow_transient_state_cleared_across_modes --engine native
+listed=0 picked=14 executed=14 passed=12 failed=2 skipped=0 refused=0
+FAIL o1-flow-transitions check_failed

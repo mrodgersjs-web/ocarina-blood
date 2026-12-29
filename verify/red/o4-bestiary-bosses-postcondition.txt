@@ -1,0 +1,13 @@
+# Seeded defect red-proof for o4-bestiary-bosses-postcondition
+# Defect: Inflate Queen Gohma max HP from 10 to 999 in boss_max_hp_for_id (bosses.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o4_bestiary_" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o4_all_8_dungeon_minibosses_" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o4_bosses_") || { echo "FAIL o4-bestiary-bosses-postcondition check_failed"; exit 1; }
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+query-v2 test scope=workspace
+ocarina.core.o4_bosses_child_dungeons_gohma_dodongo_barinade (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o4_bosses_child_dungeons_gohma_dodongo_barinade (ocarina_core/tests/ocarina_combat_tests.blood:884)
+999 != 10
+
+  rerun: blood test ocarina.core.o4_bosses_child_dungeons_gohma_dodongo_barinade --engine native
+listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0
+FAIL o4-bestiary-bosses-postcondition check_failed

@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o2-gates-time-travel-precondition
+# Defect: Remove prev_zone_id == ZONE_HYRULE_FIELD precondition guard on Kakariko Nocturne trigger in world.blood
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o2_pre_") || { echo "FAIL o2-gates-time-travel-precondition check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o2_pre_story_gates_refuse_early_and_wrong_entry (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o2_pre_story_gates_refuse_early_and_wrong_entry (ocarina_core/tests/world_player_tests.blood:1031)
+512 != 0
+
+  rerun: blood test ocarina.core.o2_pre_story_gates_refuse_early_and_wrong_entry --engine native
+listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0
+FAIL o2-gates-time-travel-precondition check_failed

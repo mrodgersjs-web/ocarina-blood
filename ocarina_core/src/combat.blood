@@ -1,0 +1,1055 @@
+namespace ocarina.core
+
+// Complete O4 Combat System: Exact Weapon Damage Chart, 3-Hit Sword Combo, Spin / Super Spin (2/4 MP),
+// Jump Attack (2x), Clean-Room Crouch Stab, Giant's Knife 8-Hit Break, 3 Shields (Deku Burn, Hylian Child
+// Turtle-Crouch, Mirror Light/Twinrova 3-Charge Absorb & No Octorok Reflect), 1/16th Status Ticks,
+// Hitstop, Grab Escape (21-Tap Bongo Bongo), & Zero-Alloc 32-Slot Projectile / Dead Man's Volley Pool.
+// Zero Unsafe, zero top-level mutable globals, zero per-frame heap allocations.
+
+pub fn CombatState.default() -> CombatState {
+    CombatState {
+        burn_timer: 0u16,
+        freeze_timer: 0u16,
+        redead_freeze_timer: 0u16,
+        grab_mash_count: 0u16,
+        grab_mash_target: 0u16,
+        grab_enemy_idx: 0xFFFFu16,
+        hitstop_frames: 0u16,
+        din_fire_timer: 0u16,
+        deku_nut_flash_timer: 0u16,
+        lens_drain_accum: 0u16,
+        spin_charge_frames: 0u16,
+        like_like_swallow_timer: 0u16,
+        stolen_shield_bit: 0u8,
+        stolen_tunic_bit: 0u8,
+        stolen_enemy_idx: 0xFFu8,
+        combo_step: ATK_NONE,
+        combo_window: 0u8,
+        swing_seq: 0u8,
+        active_attack_dmg: 0u8,
+        active_attack_weapon: WEAPON_NONE,
+        mirror_charge_elem: 0u8,
+        mirror_charge_count: 0u8,
+        deku_stick_lit_timer: 0u8,
+        sword_disabled_timer: 0u8,
+        b_was_held: false,
+        empty_bottle_swing_timer: 0u8,
+        pad0: 0u8,
+        pad1: 0u8,
+    }
+}
+
+pub fn Projectile.empty() -> Projectile {
+    Projectile {
+        pos: Vec3.zero(),
+        vel: Vec3.zero(),
+        origin: Vec3.zero(),
+        radius: 0.35f32,
+        timer: 0u16,
+        max_range_dm: 120u16,
+        kind: PROJ_NONE,
+        owner: PROJ_OWNER_PLAYER,
+        dmg: 0u8,
+        elem: ELEM_PHYS,
+        state: 0u8,
+        volley_count: 0u8,
+        active: false,
+        pad: 0u8,
+    }
+}
+
+// ============================================================================
+// EXACT N64 OOT WEAPON DAMAGE CHART & SWORD RESOLUTION
+// ============================================================================
+
+pub fn combat_active_sword_weapon(slot: SaveSlot) -> u8 {
+    let eq = slot.equipped_gear[0u64]
+    if slot.era == ERA_CHILD {
+        if eq == 1u8 || (slot.swords_owned & SWORD_KOKIRI_BIT) != 0u8 {
+            return WEAPON_KOKIRI
+        }
+        // Preserve O1 fresh-slot compatibility (can still swing starter blade)
+        return WEAPON_KOKIRI
+    }
+    if eq == 3u8 {
+        if (slot.slot_flags & SLOT_FLAG_BIGGORON_PERM) != 0u32 {
+            return WEAPON_BIGGORON
+        }
+        if (slot.slot_flags & SLOT_FLAG_KNIFE_BROKEN) != 0u32
+            || (slot.swords_owned & SWORD_BROKEN_BIT) != 0u8
+            || slot.giants_knife_durability == 0u8 {
+            return WEAPON_BROKEN_KNIFE
+        }
+        return WEAPON_GIANTS_KNIFE
+    }
+    if eq == 2u8 || (slot.swords_owned & SWORD_MASTER_BIT) != 0u8 {
+        return WEAPON_MASTER
+    }
+    WEAPON_MASTER
+}
+
+pub fn combat_weapon_base_damage(weapon_id: u8) -> u16 {
+    match weapon_id {
+        1u8 => 1u16  // WEAPON_KOKIRI
+        2u8 => 2u16  // WEAPON_MASTER
+        3u8 => 4u16  // WEAPON_GIANTS_KNIFE (before 8-hit break)
+        4u8 => 1u16  // WEAPON_BROKEN_KNIFE (after 8-hit break!)
+        5u8 => 4u16  // WEAPON_BIGGORON (unbreakable!)
+        6u8 => 2u16  // WEAPON_DEKU_STICK
+        7u8 => 2u16  // WEAPON_MEGATON_HAMMER
+        8u8 => 1u16  // WEAPON_SLINGSHOT
+        9u8 => 2u16  // WEAPON_BOW
+        10u8 => 4u16 // WEAPON_FIRE_ARROW
+        11u8 => 4u16 // WEAPON_ICE_ARROW
+        12u8 => 4u16 // WEAPON_LIGHT_ARROW
+        13u8 => 2u16 // WEAPON_BOMB
+        14u8 => 2u16 // WEAPON_BOMBCHU
+        15u8 => 1u16 // WEAPON_BOOMERANG (1 vs small, 0+stun vs large)
+        16u8 => 2u16 // WEAPON_HOOKSHOT
+        17u8 => 2u16 // WEAPON_LONGSHOT
+        18u8 => 0u16 // WEAPON_DEKU_NUT (AoE stun)
+        19u8 => 2u16 // WEAPON_DINS_FIRE
+        20u8 => 2u16 // WEAPON_REFLECTED
+        _ => 0u16
+    }
+}
+
+pub fn combat_attack_damage(weapon_id: u8, atk_form: u8) -> u16 {
+    let base = combat_weapon_base_damage(weapon_id)
+    if atk_form == ATK_JUMP_ATTACK || atk_form == ATK_RED_SUPER_SPIN {
+        return base * 2u16
+    }
+    // Clean-room Crouch Stab uses active sword's standard 1x base damage (no N64 PCS bug!)
+    base
+}
+
+pub fn combat_is_two_handed_drawn(g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    sidx < SRAM_SLOT_COUNT
+        && g.save.slots[sidx].era == ERA_ADULT
+        && g.save.slots[sidx].equipped_gear[0u64] == 3u8
+}
+
+// Child Link holding R with Hylian Shield (equipped_gear[1] == 2) -> immobile overhead turtle-crouch!
+pub fn combat_is_child_hylian_turtle(g: GameState) -> bool {
+    let sidx = g.active_slot.to_u64()
+    g.player.shield_up
+        && sidx < SRAM_SLOT_COUNT
+        && g.save.slots[sidx].era == ERA_CHILD
+        && g.save.slots[sidx].equipped_gear[1u64] == 2u8
+}
+
+// Giant's Knife 8-hit break & Deku Stick break on hit
+pub fn combat_on_weapon_hit_landed(mut g: GameState, weapon_id: u8) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return
+    }
+    if weapon_id == WEAPON_GIANTS_KNIFE && (g.save.slots[sidx].slot_flags & SLOT_FLAG_BIGGORON_PERM) == 0u32 {
+        if g.save.slots[sidx].giants_knife_durability > 0u8 {
+            g.save.slots[sidx].giants_knife_durability -= 1u8
+        }
+        if g.save.slots[sidx].giants_knife_durability == 0u8 {
+            g.save.slots[sidx].slot_flags |= SLOT_FLAG_KNIFE_BROKEN
+            g.save.slots[sidx].swords_owned |= SWORD_BROKEN_BIT
+            g.player.haptic_pulse = true
+            world_mark_progress_dirty(mut g)
+            audio_trigger_sfx(mut g.audio, 160.0f32, 4200u32, 0.24f32)
+        }
+    } else if weapon_id == WEAPON_DEKU_STICK {
+        if g.save.slots[sidx].ammo[AMMO_DEKU_STICK] > 0u8 {
+            g.save.slots[sidx].ammo[AMMO_DEKU_STICK] -= 1u8
+        }
+        g.combat.deku_stick_lit_timer = 0u8
+    }
+}
+
+// ============================================================================
+// 3-SHIELD MATRIX (DEKU BURN, HYLIAN CHILD TURTLE, MIRROR ABSORB & NO OCTOROK)
+// ============================================================================
+// Return codes:
+// 0 = Not blocked
+// 1 = Blocked harmlessly (no reflection)
+// 2 = Reflected projectile back at attacker
+// 3 = Deku Shield burned away permanently!
+// 4 = Mirror Shield absorbed Twinrova P2 elemental charge (1/3 or 2/3)
+// 5 = Mirror Shield reached 3/3 identical charges -> auto-unleashes counter-blast!
+// 6 = Mirror Shield hit by mixed element -> charge reset & Link takes damage!
+pub fn combat_try_shield_block(
+    mut g: GameState,
+    proj_kind: u8,
+    elem: u8,
+    is_unblockable: bool,
+    incoming_from: Vec3,
+) -> u8 {
+    if !g.player.shield_up || is_unblockable || combat_is_two_handed_drawn(g) {
+        return 0u8
+    }
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT {
+        return 0u8
+    }
+    let shield_id = g.save.slots[sidx].equipped_gear[1u64]
+    let child_turtle = combat_is_child_hylian_turtle(g)
+
+    // Check frontal guard cone unless Child Link is turtle-crouching under Hylian Shield (360-deg overhead!)
+    if !child_turtle {
+        let dx = incoming_from.x - g.player.pos.x
+        let dz = incoming_from.z - g.player.pos.z
+        let dist = std.f32.hypot(dx, dz)
+        if dist > 1.0e-4f32 {
+            let (sy, cy) = std.f32.sin_cos(g.player.yaw)
+            let dot = (dx * sy + dz * (-cy)) / dist
+            if dot < 0.15f32 {
+                return 0u8
+            }
+        }
+    }
+
+    // 1. Deku Shield (1, Child only): flammable! Burns permanently on fire contact!
+    if shield_id == 1u8 {
+        if elem == ELEM_FIRE || proj_kind == PROJ_ENEMY_FIRE {
+            g.save.slots[sidx].shields_owned &= SHIELD_DEKU_BIT ^ 0xFFu8
+            g.save.slots[sidx].equipped_gear[1u64] = 0u8
+            g.player.shield_up = false
+            g.player.haptic_pulse = true
+            world_mark_progress_dirty(mut g)
+            audio_trigger_sfx(mut g.audio, 190.0f32, 4800u32, 0.24f32)
+            return 3u8
+        }
+        if proj_kind == PROJ_ENEMY_NUT || proj_kind == PROJ_ENEMY_ROCK {
+            audio_trigger_sfx(mut g.audio, 740.0f32, 2200u32, 0.18f32)
+            return 2u8
+        }
+        audio_trigger_sfx(mut g.audio, 480.0f32, 1600u32, 0.16f32)
+        return 1u8
+    }
+
+    // 2. Hylian Shield (2, Child turtle-crouch & Adult frontal): fireproof, reflects Deku Nuts & Octorok rocks!
+    if shield_id == 2u8 {
+        if proj_kind == PROJ_ENEMY_NUT || proj_kind == PROJ_ENEMY_ROCK {
+            audio_trigger_sfx(mut g.audio, 820.0f32, 2200u32, 0.18f32)
+            return 2u8
+        }
+        audio_trigger_sfx(mut g.audio, 540.0f32, 1800u32, 0.16f32)
+        return 1u8
+    }
+
+    // 3. Mirror Shield (3, Adult only): fireproof, Twinrova absorb/reflect, Beamos laser reflect,
+    //    DOES NOT REFLECT OCTOROK ROCKS (blocks harmlessly without bouncing back!)
+    if shield_id == 3u8 {
+        if proj_kind == PROJ_ENEMY_ROCK {
+            // Canonical N64 OoT rule: Mirror Shield blocks Octorok rocks but does NOT reflect them!
+            audio_trigger_sfx(mut g.audio, 520.0f32, 1600u32, 0.16f32)
+            return 1u8
+        }
+        if proj_kind == PROJ_ENEMY_NUT || proj_kind == PROJ_BEAMOS_LASER {
+            audio_trigger_sfx(mut g.audio, 1046.5f32, 2400u32, 0.18f32)
+            return 2u8
+        }
+        if proj_kind == PROJ_ENEMY_FIRE || proj_kind == PROJ_ENEMY_ICE {
+            let beam_elem = if proj_kind == PROJ_ENEMY_FIRE { ELEM_FIRE } else { ELEM_ICE }
+            // Twinrova Phase 1: direct reflection of opposing element!
+            if g.boss.active && g.boss.boss_id == BOSS_TWINROVA && g.boss.phase == 0u8 {
+                audio_trigger_sfx(mut g.audio, 1174.66f32, 3200u32, 0.22f32)
+                return 2u8
+            }
+            // Twinrova Phase 2: 3-charge same-element absorption & auto-unleash!
+            if g.boss.active && g.boss.boss_id == BOSS_TWINROVA && g.boss.phase == 1u8 {
+                if g.combat.mirror_charge_count == 0u8 || g.combat.mirror_charge_elem == beam_elem {
+                    g.combat.mirror_charge_elem = beam_elem
+                    g.combat.mirror_charge_count += 1u8
+                    if g.combat.mirror_charge_count >= 3u8 {
+                        g.combat.mirror_charge_count = 0u8
+                        let blast_elem = g.combat.mirror_charge_elem
+                        g.combat.mirror_charge_elem = 0u8
+                        let _ = boss_on_reflected_orb(mut g, blast_elem, true)
+                        g.player.haptic_pulse = true
+                        audio_trigger_sfx(mut g.audio, 1318.51f32, 5600u32, 0.24f32)
+                        return 5u8
+                    }
+                    audio_trigger_sfx(mut g.audio, 880.0f32 + g.combat.mirror_charge_count.to_f32() * 140.0f32, 2600u32, 0.18f32)
+                    return 4u8
+                } else {
+                    // Mixed element -> resets charge to 0 and damages Link!
+                    g.combat.mirror_charge_count = 0u8
+                    g.combat.mirror_charge_elem = 0u8
+                    let _ = player_apply_damage(mut g, 16u16, false)
+                    audio_trigger_sfx(mut g.audio, 180.0f32, 3600u32, 0.22f32)
+                    return 6u8
+                }
+            }
+            audio_trigger_sfx(mut g.audio, 880.0f32, 2000u32, 0.18f32)
+            return 2u8
+        }
+        audio_trigger_sfx(mut g.audio, 580.0f32, 1600u32, 0.16f32)
+        return 1u8
+    }
+
+    // Fallback (unequipped starter shield in O1 fresh-slot compatibility)
+    audio_trigger_sfx(mut g.audio, 480.0f32, 1400u32, 0.14f32)
+    1u8
+}
+
+// ============================================================================
+// STATUS TICKS (1/16TH HP BURN EVERY 8F & FREEZE EVERY 4F) & GRAB ESCAPE
+// ============================================================================
+
+priv fn combat_apply_status_tick_damage(mut g: GameState, raw_sixteenths: u16) {
+    let sidx = g.active_slot.to_u64()
+    if sidx >= SRAM_SLOT_COUNT || g.motion.nayru_timer_frames > 0u16 || g.player.on_epona {
+        return
+    }
+    let dmg = if (g.save.slots[sidx].slot_flags & SLOT_FLAG_DOUBLE_DEFENSE) != 0u32 {
+        let half = raw_sixteenths >> 1u16
+        if half == 0u16 && raw_sixteenths > 0u16 { 1u16 } else { half }
+    } else {
+        raw_sixteenths
+    }
+    if g.save.slots[sidx].hp_sixteenths > dmg {
+        g.save.slots[sidx].hp_sixteenths -= dmg
+    } else {
+        g.save.slots[sidx].hp_sixteenths = 0u16
+    }
+}
+
+pub fn combat_apply_burn(mut g: GameState, frames: u16) {
+    if !player_is_invulnerable(g) {
+        g.combat.burn_timer = frames
+    }
+}
+
+pub fn combat_apply_freeze(mut g: GameState, frames: u16) {
+    if !player_is_invulnerable(g) {
+        g.combat.freeze_timer = frames
+    }
+}
+
+pub fn combat_start_grab(mut g: GameState, enemy_idx: u16, mash_target: u16) {
+    g.combat.grab_enemy_idx = enemy_idx
+    g.combat.grab_mash_count = 0u16
+    g.combat.grab_mash_target = mash_target
+    g.player.vel = Vec3.zero()
+}
+
+pub fn combat_step_grab_escape(mut g: GameState) {
+    if g.combat.grab_mash_target == 0u16 {
+        return
+    }
+    let is_boss_grab = g.combat.grab_enemy_idx == 0xFFFEu16
+    let tapped = if is_boss_grab {
+        // Canonical N64 Bongo Bongo rule: 21 taps of BTN_A!
+        g.input.is_pressed(BTN_A)
+    } else {
+        g.input.is_pressed(BTN_A) || g.input.is_pressed(BTN_B)
+    }
+    if tapped {
+        g.combat.grab_mash_count += 1u16
+        audio_trigger_sfx(mut g.audio, 540.0f32, 900u32, 0.12f32)
+        if g.combat.grab_mash_count >= g.combat.grab_mash_target {
+            if is_boss_grab && g.boss.active {
+                g.boss.flags &= BFLAG_GRAB_ACTIVE ^ 0xFFu8
+            }
+            g.combat.grab_mash_count = 0u16
+            g.combat.grab_mash_target = 0u16
+            g.combat.grab_enemy_idx = 0xFFFFu16
+            g.player.invuln_timer = 20u8
+            audio_trigger_sfx(mut g.audio, 880.0f32, 2200u32, 0.18f32)
+            return
+        }
+    }
+    // Periodic crush/leech damage while grabbed (1/4 heart = 4/16 every 45f)
+    if (g.frame_count % 45u64) == 0u64 {
+        combat_apply_status_tick_damage(mut g, 4u16)
+    }
+}
+
+// ============================================================================
+// PROJECTILE POOL (ZERO ALLOCATIONS, MAX 32 SLOTS, 3 ACTIVE EXPLOSIVES CAP)
+// ============================================================================
+
+pub fn combat_count_active_explosives(g: GameState) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    let n = g.projectiles.len()
+    while i < n {
+        let p = g.projectiles[i]
+        if p.active && p.owner == PROJ_OWNER_PLAYER && (p.kind == PROJ_BOMB || p.kind == PROJ_BOMBCHU) {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    count
+}
+
+pub fn combat_spawn_projectile(
+    mut g: GameState,
+    kind: u8,
+    owner: u8,
+    pos: Vec3,
+    vel: Vec3,
+    dmg: u8,
+    elem: u8,
+    max_range_dm: u16,
+) -> bool {
+    let proj = Projectile {
+        pos: pos,
+        vel: vel,
+        origin: pos,
+        radius: if kind == PROJ_BOMB || kind == PROJ_BOMBCHU || kind == PROJ_ENERGY_ORB { 0.55f32 } else { 0.35f32 },
+        timer: if kind == PROJ_BOMB { 240u16 } else if kind == PROJ_BOMBCHU { 150u16 } else { 180u16 },
+        max_range_dm: max_range_dm,
+        kind: kind,
+        owner: owner,
+        dmg: dmg,
+        elem: elem,
+        state: 0u8,
+        volley_count: 0u8,
+        active: true,
+        pad: 0u8,
+    }
+    // Reuse first inactive slot (0 heap allocs!)
+    let i: u64 = 0u64
+    let n = g.projectiles.len()
+    while i < n {
+        if !g.projectiles[i].active {
+            g.projectiles[i] = proj
+            return true
+        }
+        i += 1u64
+    }
+    if n < MAX_PROJECTILES {
+        g.projectiles.push(proj)
+        return true
+    }
+    false
+}
+
+// Reflect nearby Dead Man's Volley energy orb (Phantom Ganon / Ganondorf) with Sword OR Empty Bottle!
+pub fn combat_try_reflect_nearby_orbs(mut g: GameState, weapon_id: u8) -> bool {
+    let reflected = false
+    let i: u64 = 0u64
+    let n = g.projectiles.len()
+    while i < n {
+        let p = g.projectiles[i]
+        if p.active && p.owner != PROJ_OWNER_PLAYER
+            && (p.kind == PROJ_ENERGY_ORB || p.kind == PROJ_DARK_SPREAD) {
+            let dx = p.pos.x - g.player.pos.x
+            let dz = p.pos.z - g.player.pos.z
+            let reach = if g.combat.combo_step == ATK_BLUE_SPIN || g.combat.combo_step == ATK_RED_SUPER_SPIN {
+                4.2f32
+            } else {
+                3.2f32
+            }
+            if dx * dx + dz * dz <= reach * reach {
+                let can_deflect = p.kind == PROJ_ENERGY_ORB
+                    || (p.kind == PROJ_DARK_SPREAD
+                        && (g.combat.combo_step == ATK_QUICK_SPIN
+                            || g.combat.combo_step == ATK_BLUE_SPIN
+                            || g.combat.combo_step == ATK_RED_SUPER_SPIN))
+                if can_deflect {
+                    g.projectiles[i].owner = PROJ_OWNER_PLAYER
+                    g.projectiles[i].volley_count = if p.volley_count < 20u8 { p.volley_count + 1u8 } else { 20u8 }
+                    let speed = 13.0f32 + g.projectiles[i].volley_count.to_f32() * 2.2f32
+                    if g.boss.active {
+                        let bd = Vec3.sub(Vec3.new(g.boss.pos.x, g.boss.pos.y + 1.2f32, g.boss.pos.z), p.pos)
+                        let dir = if bd.len_sq() > 1.0e-5f32 { bd.normalize() } else { Vec3.new(0.0f32, 0.0f32, -1.0f32) }
+                        g.projectiles[i].vel = Vec3.scale(dir, speed)
+                    } else {
+                        g.projectiles[i].vel = Vec3.scale(p.vel, -1.25f32)
+                    }
+                    g.projectiles[i].timer = 180u16
+                    g.player.haptic_pulse = true
+                    g.combat.hitstop_frames = 3u16
+                    audio_trigger_sfx(mut g.audio, 987.77f32 + g.projectiles[i].volley_count.to_f32() * 60.0f32, 3200u32, 0.22f32)
+                    reflected = true
+                }
+            }
+        }
+        i += 1u64
+    }
+    let _ = weapon_id
+    reflected
+}
+
+// ============================================================================
+// MELEE SWORD / HAMMER / STICK ATTACKS, 3-HIT COMBO, SPIN CHARGE & SPELL AOE
+// ============================================================================
+
+priv fn combat_melee_reach(weapon_id: u8, atk_form: u8) -> f32 {
+    if atk_form == ATK_RED_SUPER_SPIN { return 4.2f32 }
+    if atk_form == ATK_BLUE_SPIN { return 3.3f32 }
+    if atk_form == ATK_QUICK_SPIN { return 2.6f32 }
+    if weapon_id == WEAPON_BIGGORON || weapon_id == WEAPON_GIANTS_KNIFE { return 3.1f32 }
+    if weapon_id == WEAPON_BROKEN_KNIFE { return 1.6f32 }
+    if weapon_id == WEAPON_MEGATON_HAMMER { return 2.8f32 }
+    2.5f32
+}
+
+pub fn combat_apply_melee_arc(mut g: GameState, atk_form: u8, weapon_id: u8) {
+    let dmg = combat_attack_damage(weapon_id, atk_form)
+    let reach = combat_melee_reach(weapon_id, atk_form)
+    let reach2 = reach * reach
+    let is_spin = atk_form == ATK_QUICK_SPIN || atk_form == ATK_BLUE_SPIN || atk_form == ATK_RED_SUPER_SPIN
+    let is_jump = atk_form == ATK_JUMP_ATTACK
+    let elem = if weapon_id == WEAPON_DEKU_STICK && g.combat.deku_stick_lit_timer > 0u8 {
+        ELEM_FIRE
+    } else if atk_form == ATK_RED_SUPER_SPIN {
+        ELEM_FIRE
+    } else {
+        ELEM_PHYS
+    }
+
+    // 1. Check Dead Man's Volley energy orb deflection first
+    let _ = combat_try_reflect_nearby_orbs(mut g, weapon_id)
+
+    // 2. Check hits against active Bestiary & Miniboss enemies
+    let landed_any = false
+    let ei: u64 = 0u64
+    let en = g.enemies.len()
+    while ei < en {
+        let e = g.enemies[ei]
+        if e.active && e.last_hit_seq != g.combat.swing_seq {
+            let dx = e.pos.x - g.player.pos.x
+            let dz = e.pos.z - g.player.pos.z
+            let d2 = dx * dx + dz * dz
+            let lim = reach + 0.75f32
+            if d2 <= lim * lim {
+                // Check enemy back hit (for Skulltula/Wolfos/Big Octo)
+                let (esy, ecy) = std.f32.sin_cos(e.yaw)
+                let dist = std.f32.sqrt(d2)
+                let behind_enemy = if dist > 1.0e-4f32 {
+                    let dot_e = ((-dx) * esy + (-dz) * (-ecy)) / dist
+                    dot_e < -0.25f32
+                } else {
+                    false
+                }
+                let is_z_on_this = g.cam.z_locked && e.target_idx == g.cam.z_target_idx
+                let hflags: u8 = (if is_z_on_this { HIT_FLAG_Z_TARGETED } else { 0u8 })
+                    | (if is_jump || behind_enemy || is_spin { HIT_FLAG_JUMP_OR_BACK } else { 0u8 })
+                g.enemies[ei].last_hit_seq = g.combat.swing_seq
+                if enemies_apply_hit(mut g, ei, dmg, weapon_id, elem, hflags) {
+                    landed_any = true
+                }
+            }
+        }
+        ei += 1u64
+    }
+
+    // 3. Check hit against active Major Boss
+    if g.boss.active && g.boss.last_hit_seq != g.combat.swing_seq {
+        let dx = g.boss.pos.x - g.player.pos.x
+        let dz = g.boss.pos.z - g.player.pos.z
+        let lim = reach + 1.8f32
+        if dx * dx + dz * dz <= lim * lim {
+            g.boss.last_hit_seq = g.combat.swing_seq
+            if boss_apply_hit(mut g, dmg, weapon_id, elem, true) {
+                landed_any = true
+            }
+        }
+    }
+
+    // 4. Preserve O1 Kokiri Yellow target haptic feedback even when no EnemyActor is attached
+    let ti: u64 = 0u64
+    while ti < g.targets.len() {
+        if g.targets[ti].active && (g.targets[ti].navi is .Yellow) {
+            let dx = g.targets[ti].pos.x - g.player.pos.x
+            let dz = g.targets[ti].pos.z - g.player.pos.z
+            if dx * dx + dz * dz <= reach2 {
+                g.player.haptic_pulse = true
+                if !landed_any {
+                    audio_trigger_sfx(mut g.audio, 180.0f32, 3200u32, 0.24f32)
+                }
+            }
+        }
+        ti += 1u64
+    }
+
+    if landed_any {
+        combat_on_weapon_hit_landed(mut g, weapon_id)
+        g.combat.hitstop_frames = if is_jump || atk_form == ATK_RED_SUPER_SPIN { 4u16 } else { 2u16 }
+        g.player.haptic_pulse = true
+        audio_trigger_sfx(mut g.audio, 180.0f32, 3200u32, 0.24f32)
+    }
+}
+
+pub fn combat_start_sword_attack(mut g: GameState, atk_form: u8, weapon_id: u8) {
+    let dmg = combat_attack_damage(weapon_id, atk_form)
+    g.combat.swing_seq = (g.combat.swing_seq + 1u8) & 0x7Fu8
+    if g.combat.swing_seq == 0u8 {
+        g.combat.swing_seq = 1u8
+    }
+    g.combat.combo_step = atk_form
+    g.combat.combo_window = 28u8
+    g.combat.active_attack_dmg = if dmg > 255u16 { 255u8 } else { dmg.to_u8() }
+    g.combat.active_attack_weapon = weapon_id
+    g.player.sword_timer = if atk_form == ATK_RED_SUPER_SPIN {
+        22u8
+    } else if atk_form == ATK_BLUE_SPIN || atk_form == ATK_QUICK_SPIN {
+        18u8
+    } else if atk_form == ATK_CROUCH_STAB {
+        10u8
+    } else {
+        14u8
+    }
+    g.motion.sword_drawn = true
+    audio_trigger_sfx(mut g.audio, 340.0f32 + atk_form.to_f32() * 24.0f32, 2600u32, 0.18f32)
+    combat_apply_melee_arc(mut g, atk_form, weapon_id)
+}
+
+pub fn combat_begin_jump_attack(mut g: GameState) {
+    let sidx = g.active_slot.to_u64()
+    if g.boss.active && g.boss.boss_id == BOSS_GANON
+        && (g.boss.flags & BFLAG_MASTER_SWORD_DROPPED) != 0u8
+        && sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].equipped_gear[0u64] != 3u8 {
+        return
+    }
+    let wid = if sidx < SRAM_SLOT_COUNT {
+        combat_active_sword_weapon(g.save.slots[sidx])
+    } else {
+        WEAPON_KOKIRI
+    }
+    let dmg = combat_attack_damage(wid, ATK_JUMP_ATTACK)
+    g.combat.swing_seq = (g.combat.swing_seq + 1u8) & 0x7Fu8
+    if g.combat.swing_seq == 0u8 {
+        g.combat.swing_seq = 1u8
+    }
+    g.combat.combo_step = ATK_JUMP_ATTACK
+    g.combat.combo_window = 28u8
+    g.combat.active_attack_dmg = if dmg > 255u16 { 255u8 } else { dmg.to_u8() }
+    g.combat.active_attack_weapon = wid
+}
+
+pub fn combat_on_player_b_press(mut g: GameState) {
+    if g.combat.sword_disabled_timer > 0u8 {
+        audio_trigger_sfx(mut g.audio, 160.0f32, 1600u32, 0.14f32)
+        return
+    }
+    let sidx = g.active_slot.to_u64()
+    // Ganon Phase 1: Master Sword is knocked behind the ring of fire -> cannot swing Master Sword!
+    if g.boss.active && g.boss.boss_id == BOSS_GANON
+        && (g.boss.flags & BFLAG_MASTER_SWORD_DROPPED) != 0u8
+        && sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].equipped_gear[0u64] != 3u8 {
+        audio_trigger_sfx(mut g.audio, 160.0f32, 1600u32, 0.14f32)
+        return
+    }
+    let weapon_id = if sidx < SRAM_SLOT_COUNT {
+        combat_active_sword_weapon(g.save.slots[sidx])
+    } else {
+        WEAPON_KOKIRI
+    }
+    let z_active = g.cam.z_locked || (g.cam.z_navi is .FreeSnap)
+    // Crouch Stab (R + B untargeted while shielding with 1-handed sword)
+    if g.player.shield_up && !z_active && !combat_is_two_handed_drawn(g) {
+        combat_start_sword_attack(mut g, ATK_CROUCH_STAB, weapon_id)
+        return
+    }
+    // Z-Targeted Vertical Slash / Forward Thrust
+    if z_active {
+        let form = if g.input.move_y > 0.35f32 { ATK_THRUST } else { ATK_VERTICAL }
+        combat_start_sword_attack(mut g, form, weapon_id)
+        return
+    }
+    // 3-Hit Combo (B -> B -> B within combo_window)
+    let next_form = if g.combat.combo_window > 0u8 && g.combat.combo_step == ATK_COMBO_1 {
+        ATK_COMBO_2
+    } else if g.combat.combo_window > 0u8 && g.combat.combo_step == ATK_COMBO_2 {
+        ATK_COMBO_3
+    } else {
+        ATK_COMBO_1
+    }
+    combat_start_sword_attack(mut g, next_form, weapon_id)
+}
+
+pub fn combat_step_spin_charge(mut g: GameState) {
+    let sidx = g.active_slot.to_u64()
+    let master_dropped = g.boss.active && g.boss.boss_id == BOSS_GANON
+        && (g.boss.flags & BFLAG_MASTER_SWORD_DROPPED) != 0u8
+        && sidx < SRAM_SLOT_COUNT && g.save.slots[sidx].equipped_gear[0u64] != 3u8
+    let can_charge = !g.player.on_epona && (g.motion.carry is .None)
+        && (g.motion.loco is .Ground) && g.combat.sword_disabled_timer == 0u8 && !master_dropped
+    if can_charge && g.input.is_held(BTN_B) {
+        if g.combat.spin_charge_frames < 120u16 {
+            g.combat.spin_charge_frames += 1u16
+        }
+        g.combat.b_was_held = true
+    } else if g.combat.b_was_held {
+        let held = g.combat.spin_charge_frames
+        g.combat.spin_charge_frames = 0u16
+        g.combat.b_was_held = false
+        if can_charge && held >= SPIN_BLUE_CHARGE_FRAMES {
+            let weapon_id = if sidx < SRAM_SLOT_COUNT {
+                combat_active_sword_weapon(g.save.slots[sidx])
+            } else {
+                WEAPON_KOKIRI
+            }
+            if held >= SPIN_RED_CHARGE_FRAMES && items_consume_magic(mut g, MP_RED_SUPER_SPIN) {
+                combat_start_sword_attack(mut g, ATK_RED_SUPER_SPIN, weapon_id)
+            } else if items_consume_magic(mut g, MP_BLUE_SPIN) {
+                combat_start_sword_attack(mut g, ATK_BLUE_SPIN, weapon_id)
+            } else {
+                combat_start_sword_attack(mut g, ATK_QUICK_SPIN, weapon_id)
+            }
+        }
+    }
+}
+
+// Din's Fire (6 MP AoE fire dome: 2 fire dmg to all enemies in 8.5m, ignites Gibdos/Anubis, hits Dark Link!)
+pub fn combat_trigger_dins_fire(mut g: GameState) -> bool {
+    if !items_consume_magic(mut g, MP_DINS_FIRE) {
+        audio_trigger_sfx(mut g.audio, 200.0f32, 2000u32, 0.14f32)
+        return false
+    }
+    g.combat.din_fire_timer = 45u16
+    g.player.invuln_timer = if g.player.invuln_timer < 30u8 { 30u8 } else { g.player.invuln_timer }
+    g.player.haptic_pulse = true
+    audio_trigger_sfx(mut g.audio, 520.0f32, 5400u32, 0.24f32)
+
+    let ei: u64 = 0u64
+    let en = g.enemies.len()
+    while ei < en {
+        if g.enemies[ei].active {
+            let dx = g.enemies[ei].pos.x - g.player.pos.x
+            let dz = g.enemies[ei].pos.z - g.player.pos.z
+            if dx * dx + dz * dz <= 72.25f32 {
+                let _ = enemies_apply_hit(mut g, ei, 2u16, WEAPON_DINS_FIRE, ELEM_FIRE, HIT_FLAG_JUMP_OR_BACK)
+            }
+        }
+        ei += 1u64
+    }
+    if g.boss.active {
+        let dx = g.boss.pos.x - g.player.pos.x
+        let dz = g.boss.pos.z - g.player.pos.z
+        if dx * dx + dz * dz <= 81.0f32 {
+            let _ = boss_apply_hit(mut g, 2u16, WEAPON_DINS_FIRE, ELEM_FIRE, false)
+        }
+    }
+    // Trigger nearby dungeon torch/web switches in Shadow Temple / Deku Tree / Spirit Temple!
+    if ZoneId.from_u16(g.zone_id).is_dungeon() {
+        let swi: u64 = 0u64
+        while swi < g.dungeon_switches.len() {
+            let sw = g.dungeon_switches[swi]
+            if sw.active && !sw.triggered && sw.switch_kind == DSW_TORCH_WEB {
+                let dx = sw.pos.x - g.player.pos.x
+                let dz = sw.pos.z - g.player.pos.z
+                if dx * dx + dz * dz <= 72.25f32 {
+                    let _ = dungeon_trigger_switch(mut g, swi)
+                    return true
+                }
+            }
+            swi += 1u64
+        }
+    }
+    true
+}
+
+// Deku Nut (AoE blinding flash stun ~4s = 240f; stuns Gohma even on Yellow eye!)
+pub fn combat_trigger_deku_nut(mut g: GameState) -> bool {
+    g.combat.deku_nut_flash_timer = 20u16
+    g.player.haptic_pulse = true
+    audio_trigger_sfx(mut g.audio, 1318.51f32, 3200u32, 0.22f32)
+    let ei: u64 = 0u64
+    let en = g.enemies.len()
+    while ei < en {
+        if g.enemies[ei].active {
+            let dx = g.enemies[ei].pos.x - g.player.pos.x
+            let dz = g.enemies[ei].pos.z - g.player.pos.z
+            if dx * dx + dz * dz <= 64.0f32 {
+                let _ = enemies_apply_hit(mut g, ei, 0u16, WEAPON_DEKU_NUT, ELEM_STUN, HIT_FLAG_JUMP_OR_BACK)
+            }
+        }
+        ei += 1u64
+    }
+    if g.boss.active {
+        let dx = g.boss.pos.x - g.player.pos.x
+        let dz = g.boss.pos.z - g.player.pos.z
+        if dx * dx + dz * dz <= 100.0f32 {
+            let _ = boss_apply_hit(mut g, 0u16, WEAPON_DEKU_NUT, ELEM_STUN, false)
+        }
+    }
+    true
+}
+
+// ============================================================================
+// PER-FRAME PROJECTILE SIMULATION & DETONATION (ZERO HEAP ALLOCS!)
+// ============================================================================
+
+priv fn combat_proj_to_weapon(kind: u8) -> u8 {
+    match kind {
+        1u8 => WEAPON_SLINGSHOT
+        2u8 => WEAPON_BOW
+        3u8 => WEAPON_FIRE_ARROW
+        4u8 => WEAPON_ICE_ARROW
+        5u8 => WEAPON_LIGHT_ARROW
+        6u8 => WEAPON_BOOMERANG
+        7u8 => WEAPON_HOOKSHOT
+        8u8 => WEAPON_LONGSHOT
+        9u8 => WEAPON_BOMB
+        10u8 => WEAPON_BOMBCHU
+        11u8 => WEAPON_DEKU_NUT
+        12u8 => WEAPON_REFLECTED
+        13u8 => WEAPON_REFLECTED
+        _ => WEAPON_REFLECTED
+    }
+}
+
+priv fn combat_detonate_explosive(mut g: GameState, center: Vec3, pkind: u8) {
+    let w_id = if pkind == PROJ_BOMBCHU { WEAPON_BOMBCHU } else { WEAPON_BOMB }
+    g.player.haptic_pulse = true
+    audio_trigger_sfx(mut g.audio, 130.0f32, 5600u32, 0.25f32)
+    let ei: u64 = 0u64
+    let en = g.enemies.len()
+    while ei < en {
+        if g.enemies[ei].active {
+            let dx = g.enemies[ei].pos.x - center.x
+            let dz = g.enemies[ei].pos.z - center.z
+            if dx * dx + dz * dz <= 16.0f32 {
+                let _ = enemies_apply_hit(mut g, ei, 2u16, w_id, ELEM_EXPLOSIVE, HIT_FLAG_JUMP_OR_BACK)
+            }
+        }
+        ei += 1u64
+    }
+    if g.boss.active {
+        let dx = g.boss.pos.x - center.x
+        let dz = g.boss.pos.z - center.z
+        if dx * dx + dz * dz <= 25.0f32 {
+            let _ = boss_apply_hit(mut g, 2u16, w_id, ELEM_EXPLOSIVE, false)
+        }
+    }
+}
+
+priv fn combat_step_projectiles(mut g: GameState) {
+    let i: u64 = 0u64
+    let n = g.projectiles.len()
+    while i < n {
+        if g.projectiles[i].active {
+            let p = g.projectiles[i]
+            if p.timer > 0u16 {
+                g.projectiles[i].timer -= 1u16
+            }
+
+            // Bomb / Bombchu fuse & explosion
+            if p.kind == PROJ_BOMB || p.kind == PROJ_BOMBCHU {
+                if p.kind == PROJ_BOMB {
+                    let nv_y = p.vel.y - GRAVITY_MPS2 * DT_SEC
+                    let nx = p.pos.x + p.vel.x * DT_SEC
+                    let ny = p.pos.y + nv_y * DT_SEC
+                    let nz = p.pos.z + p.vel.z * DT_SEC
+                    let (gy, _, _, _) = query_slab_ground(nx, nz, p.pos.y + 0.2f32, g.slabs.view_of())
+                    if ny <= gy {
+                        g.projectiles[i].pos = Vec3.new(nx, gy, nz)
+                        g.projectiles[i].vel = Vec3.zero()
+                    } else {
+                        g.projectiles[i].pos = Vec3.new(nx, ny, nz)
+                        g.projectiles[i].vel = Vec3.new(p.vel.x * 0.96f32, nv_y, p.vel.z * 0.96f32)
+                    }
+                } else {
+                    // Bombchu straight glide
+                    g.projectiles[i].pos = Vec3.new(p.pos.x + p.vel.x * DT_SEC, p.pos.y, p.pos.z + p.vel.z * DT_SEC)
+                }
+                let cur_p = g.projectiles[i]
+                let hit_close = g.boss.active && Vec3.sub(cur_p.pos, g.boss.pos).len_sq() <= 4.0f32
+                if cur_p.timer == 0u16 || hit_close {
+                    g.projectiles[i].active = false
+                    combat_detonate_explosive(mut g, cur_p.pos, cur_p.kind)
+                }
+                i += 1u64
+                continue
+            }
+
+            // Boomerang / Hookshot / Longshot outward -> return trajectory
+            if p.kind == PROJ_BOOMERANG || p.kind == PROJ_HOOKSHOT || p.kind == PROJ_LONGSHOT {
+                let max_r = p.max_range_dm.to_f32() * 0.1f32
+                if p.state == 0u8 {
+                    g.projectiles[i].pos = Vec3.add(p.pos, Vec3.scale(p.vel, DT_SEC))
+                    if Vec3.sub(g.projectiles[i].pos, p.origin).len_sq() >= max_r * max_r || g.projectiles[i].timer < 90u16 {
+                        g.projectiles[i].state = 1u8
+                    }
+                } else {
+                    let to_p = Vec3.sub(Vec3.new(g.player.pos.x, g.player.pos.y + 0.9f32, g.player.pos.z), p.pos)
+                    let d = to_p.len()
+                    if d <= 1.2f32 || g.projectiles[i].timer == 0u16 {
+                        g.projectiles[i].active = false
+                        i += 1u64
+                        continue
+                    }
+                    g.projectiles[i].pos = Vec3.add(p.pos, Vec3.scale(to_p, (22.0f32 * DT_SEC) / d))
+                }
+            } else {
+                // Linear projectile motion (Arrows, Seeds, Enemy Rocks/Nuts, Twinrova Beams, Volley Orbs)
+                g.projectiles[i].pos = Vec3.add(p.pos, Vec3.scale(p.vel, DT_SEC))
+                if g.projectiles[i].timer == 0u16 {
+                    g.projectiles[i].active = false
+                    i += 1u64
+                    continue
+                }
+            }
+
+            let cur = g.projectiles[i]
+            if cur.owner == PROJ_OWNER_PLAYER {
+                // Player-owned projectile vs Active Enemies
+                let hit = false
+                let ei: u64 = 0u64
+                let en = g.enemies.len()
+                while ei < en && !hit {
+                    if g.enemies[ei].active {
+                        let dx = g.enemies[ei].pos.x - cur.pos.x
+                        let dz = g.enemies[ei].pos.z - cur.pos.z
+                        if dx * dx + dz * dz <= 1.96f32 {
+                            let wid = combat_proj_to_weapon(cur.kind)
+                            let _ = enemies_apply_hit(mut g, ei, cur.dmg.to_u16(), wid, cur.elem, HIT_FLAG_NONE)
+                            if cur.kind == PROJ_BOOMERANG || cur.kind == PROJ_HOOKSHOT || cur.kind == PROJ_LONGSHOT {
+                                g.projectiles[i].state = 1u8
+                            } else {
+                                g.projectiles[i].active = false
+                            }
+                            hit = true
+                        }
+                    }
+                    ei += 1u64
+                }
+                // Player-owned projectile vs Active Boss
+                if !hit && g.boss.active {
+                    let dx = g.boss.pos.x - cur.pos.x
+                    let dz = g.boss.pos.z - cur.pos.z
+                    if dx * dx + dz * dz <= 6.25f32 {
+                        if cur.kind == PROJ_ENERGY_ORB {
+                            let _ = boss_on_reflected_orb(mut g, cur.elem, false)
+                            g.projectiles[i].active = false
+                        } else if cur.kind == PROJ_ENEMY_FIRE || cur.kind == PROJ_ENEMY_ICE {
+                            let _ = boss_on_reflected_orb(mut g, cur.elem, false)
+                            g.projectiles[i].active = false
+                        } else {
+                            let wid = combat_proj_to_weapon(cur.kind)
+                            let _ = boss_apply_hit(mut g, cur.dmg.to_u16(), wid, cur.elem, false)
+                            if cur.kind == PROJ_BOOMERANG || cur.kind == PROJ_HOOKSHOT || cur.kind == PROJ_LONGSHOT {
+                                g.projectiles[i].state = 1u8
+                            } else {
+                                g.projectiles[i].active = false
+                            }
+                        }
+                        hit = true
+                    }
+                }
+                // Hookshot/Longshot grapple to Pierre Scarecrow or Green targets!
+                if !hit && (cur.kind == PROJ_HOOKSHOT || cur.kind == PROJ_LONGSHOT) && cur.state == 0u8 && g.ocarina.scarecrow_summoned {
+                    let ti: u64 = 0u64
+                    while ti < g.targets.len() {
+                        if g.targets[ti].active && (g.targets[ti].navi is .Green) {
+                            let dx = g.targets[ti].pos.x - cur.pos.x
+                            let dz = g.targets[ti].pos.z - cur.pos.z
+                            if dx * dx + dz * dz <= 2.25f32 {
+                                g.player.pos = Vec3.new(g.targets[ti].pos.x, g.targets[ti].pos.y, g.targets[ti].pos.z)
+                                g.projectiles[i].active = false
+                                audio_trigger_sfx(mut g.audio, 880.0f32, 2200u32, 0.18f32)
+                                break
+                            }
+                        }
+                        ti += 1u64
+                    }
+                }
+            } else {
+                // Enemy/Boss-owned projectile vs Player (Sword/Bottle volley deflect or Shield matrix!)
+                let dx = g.player.pos.x - cur.pos.x
+                let dz = g.player.pos.z - cur.pos.z
+                if dx * dx + dz * dz <= 1.44f32 {
+                    let sh = combat_try_shield_block(mut g, cur.kind, cur.elem, cur.kind == PROJ_ENERGY_ORB || cur.kind == PROJ_DARK_SPREAD, cur.origin)
+                    if sh == 2u8 {
+                        // Reflected back at attacker!
+                        g.projectiles[i].owner = PROJ_OWNER_PLAYER
+                        g.projectiles[i].vel = Vec3.scale(cur.vel, -1.25f32)
+                        g.projectiles[i].dmg = 2u8
+                        g.projectiles[i].timer = 120u16
+                    } else if sh == 1u8 || sh == 3u8 || sh == 4u8 || sh == 5u8 || sh == 6u8 {
+                        g.projectiles[i].active = false
+                    } else {
+                        let dmg16 = if cur.dmg > 0u8 { cur.dmg.to_u16() } else { 8u16 }
+                        let _ = player_apply_damage(mut g, dmg16, false)
+                        if cur.elem == ELEM_FIRE {
+                            combat_apply_burn(mut g, 64u16)
+                        } else if cur.elem == ELEM_ICE {
+                            combat_apply_freeze(mut g, 48u16)
+                        }
+                        g.projectiles[i].active = false
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+// ============================================================================
+// TOP-LEVEL PER-FRAME COMBAT STEP (ZERO HEAP ALLOCS!)
+// ============================================================================
+
+pub fn combat_step_frame(mut g: GameState) {
+    if g.combat.hitstop_frames > 0u16 {
+        g.combat.hitstop_frames -= 1u16
+    }
+    if g.combat.combo_window > 0u8 {
+        g.combat.combo_window -= 1u8
+        if g.combat.combo_window == 0u8 {
+            g.combat.combo_step = ATK_NONE
+        }
+    }
+    if g.combat.din_fire_timer > 0u16 {
+        g.combat.din_fire_timer -= 1u16
+    }
+    if g.combat.deku_nut_flash_timer > 0u16 {
+        g.combat.deku_nut_flash_timer -= 1u16
+    }
+    if g.combat.redead_freeze_timer > 0u16 {
+        g.combat.redead_freeze_timer -= 1u16
+        g.player.vel = Vec3.zero()
+    }
+    if g.combat.deku_stick_lit_timer > 0u8 {
+        g.combat.deku_stick_lit_timer -= 1u8
+    }
+    if g.combat.sword_disabled_timer > 0u8 {
+        g.combat.sword_disabled_timer -= 1u8
+    }
+    if g.combat.empty_bottle_swing_timer > 0u8 {
+        g.combat.empty_bottle_swing_timer -= 1u8
+        let _ = combat_try_reflect_nearby_orbs(mut g, WEAPON_EMPTY_BOTTLE)
+    }
+    if g.combat.like_like_swallow_timer > 0u16 {
+        g.combat.like_like_swallow_timer -= 1u16
+    }
+
+    // 1/16th Heart Burn (every 8f) & Freeze (every 4f, shake off via A/B)
+    if g.combat.burn_timer > 0u16 {
+        g.combat.burn_timer -= 1u16
+        if (g.combat.burn_timer & 7u16) == 0u16 {
+            combat_apply_status_tick_damage(mut g, 1u16)
+        }
+    }
+    if g.combat.freeze_timer > 0u16 {
+        if g.input.is_pressed(BTN_A) || g.input.is_pressed(BTN_B) {
+            g.combat.freeze_timer = if g.combat.freeze_timer > 16u16 { g.combat.freeze_timer - 16u16 } else { 0u16 }
+        }
+        if g.combat.freeze_timer > 0u16 {
+            g.combat.freeze_timer -= 1u16
+            if (g.combat.freeze_timer & 3u16) == 0u16 {
+                combat_apply_status_tick_damage(mut g, 1u16)
+            }
+        }
+    }
+
+    // Grab mash escape (Bongo Bongo 21-tap / ReDead / Dead Hand)
+    combat_step_grab_escape(mut g)
+
+    // Lens of Truth continuous magic drain (1 MP / 40f)
+    items_step_lens_magic(mut g)
+
+    // Spin Attack charge / release (Blue Spin 2 MP / Red Super Spin 4 MP)
+    combat_step_spin_charge(mut g)
+
+    // Jump Attack active hurtbox sweep during JumpAttack frames (uses single swing_seq set in combat_begin_jump_attack!)
+    if g.motion.jump_attack_hit_active && g.combat.active_attack_weapon != WEAPON_NONE {
+        combat_apply_melee_arc(mut g, ATK_JUMP_ATTACK, g.combat.active_attack_weapon)
+    }
+
+    // Active projectiles & Dead Man's Volley
+    combat_step_projectiles(mut g)
+}

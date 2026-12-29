@@ -1,0 +1,130 @@
+ts	id	event	commit	hash	note	result
+2026-12-28T06:42:16Z	o1-core-state	add	no-commit	306331f8765895ab	All 8 GameModes, 33 canonical ZoneIds (0..=32), 7 FileSelectSub states, 16-bit N64 buttons, 20-word telemetry bit-packings (including stones_medallions remap, hp_sixteenths quarter rounding, and dungeon Map/Compass remap), GlobalOptions bits, and <=64B Copy structs remain valid and faithful across all states	unchecked
+2026-12-28T06:42:16Z	o1-flow-transitions	add	no-commit	ceb482df31d7304d	All 8 GameMode and 7 FileSelectSub transitions (Title flyover, Name Entry 1-8 chars default LINK, COPY non-blank->blank rejecting blank, two-step ERASE, 4-mode Sound/Z-Target/Brightness OPTIONS, 4-page Pause L/R + Start->B Save Prompt, Ocarina mode, Fairy auto-revive, Game Over +1 death 3-Heart spawn at Link's House/Temple of Time/Dungeon Entry, Forest-gated Time Skip, and Victory Credits) follow exact N64 rules	unchecked
+2026-12-28T06:42:16Z	o1-input-sram-precondition	add	no-commit	b119b1fffd3f14ca	Analog stick inputs outside [-127..127] or outside the radius-127 unit circle are clamped before 12% deadzone remapping, reserved button bits 14..15 are masked to zero, short ABI slices and invalid handles return zero without trapping, and malformed or corrupted 4096-byte OOTB v1 SRAM inputs (bad len/magic/version/CRC32/slot bounds) are atomically rejected with zero state mutation	unchecked
+2026-12-28T06:42:16Z	o1-raster-sky-hud-postcondition	add	no-commit	dac81b499da992ce	3D view/projection math, bounding-sphere frustum culling, Sutherland-Hodgman near-plane clipping (0/1/2 tris at z>=0.25), order-invariant 1/z Z-buffered SIMD128 scanlines, perspective-correct 16px procedural surface patterns, distance fog, 4-keyframe Day/Night sky gradients, and 2D N64 HUD/letterbox/Ocarina-staff overlays produce exact deterministic 320x240 RGBA8888 output	unchecked
+2026-12-28T06:42:17Z	o1-zero-alloc-determinism-invariant	add	no-commit	bd4627aa428c522e	The 60 Hz step_frame, 320x240 3D RGBA render, 48 kHz 800-sample audio synthesizer (finite clamped [-1.0, 1.0] with RMS > 0), 20-word telemetry, and 4096-byte CRC32 SRAM codec execute with strictly zero heap allocations (@budget(max_heap_allocs: 0)), zero Unsafe, zero WASM host imports, and bit-exact determinism	unchecked
+2026-12-28T06:42:17Z	o1-flow-clock-liveness	add	no-commit	b53be23b1a15896e	The 230-second Day/Night cycle completes exact 9000f Day and 4800f Night phases in flowing overworld zones while remaining paused in static towns/dungeons/menus, and every bounded flow transition (30f Game Over animation, Dialogue minimum timer, 180f Victory Credits unlock, 45f File Select error banner) terminates in its exact frame bound and restores control	unchecked
+2026-12-28T06:42:57Z	o1-core-state	run	no-commit	306331f8765895ab	exit 0, 1.5 s	holds
+2026-12-28T06:42:59Z	o1-flow-transitions	run	no-commit	ceb482df31d7304d	exit 0, 0.6 s	holds
+2026-12-28T06:43:00Z	o1-input-sram-precondition	run	no-commit	b119b1fffd3f14ca	exit 0, 1.7 s	holds
+2026-12-28T06:43:01Z	o1-raster-sky-hud-postcondition	run	no-commit	dac81b499da992ce	exit 0, 2.5 s	holds
+2026-12-28T06:43:04Z	o1-zero-alloc-determinism-invariant	run	no-commit	bd4627aa428c522e	exit 0, 4.3 s	holds
+2026-12-28T06:43:08Z	o1-flow-clock-liveness	run	no-commit	b53be23b1a15896e	exit 0, 2.8 s	holds
+2026-12-28T14:40:10Z	o1-core-state	run	no-commit	8c654838d0ae1eee	exit 0, 1.5 s	holds
+2026-12-28T14:40:11Z	o1-flow-transitions	run	no-commit	94179224ebd06fe0	exit 0, 0.8 s	holds
+2026-12-28T14:40:12Z	o1-input-sram-precondition	run	no-commit	4388453f2cde448e	exit 0, 2.5 s	holds
+2026-12-28T14:40:15Z	o1-raster-sky-hud-postcondition	run	no-commit	dac81b499da992ce	exit 0, 2.2 s	holds
+2026-12-28T14:40:17Z	o1-zero-alloc-determinism-invariant	run	no-commit	f10a19df2f9e3778	exit 0, 4.5 s	holds
+2026-12-28T14:40:21Z	o1-flow-clock-liveness	run	no-commit	2ef50179d7372792	exit 0, 3.2 s	holds
+2026-12-28T14:40:35Z	o1-core-state	sync	no-commit	8c654838d0ae1eee	Iter 2: extracted PlayerState.default/CameraState.default for full GameState.reset parity, global song_flash_timer tick, Ocarina letterbox clear, and load_save FileSelect transient clear in game.blood	holds
+2026-12-28T14:40:35Z	o1-flow-transitions	sync	no-commit	94179224ebd06fe0	Iter 2: added shared flow_clear_transient_play_state across spawn/Pause Save&Quit/GameOver/Victory/load_save, removed duplicate song_flash decrement from flow_step_ocarina, verified 9 flow_ tests + refreshed red proof	holds
+2026-12-28T14:40:35Z	o1-input-sram-precondition	sync	no-commit	4388453f2cde448e	Iter 2: wrapped menu nav_hold_frames past 255 in input.blood, hardened Pass-1 SRAM tail/empty-name/unoccupied-last-slot checks in save.blood, atomic build_wasm.sh with SIMD128 & forged-CRC gates, refreshed red proof	holds
+2026-12-28T14:40:36Z	o1-zero-alloc-determinism-invariant	sync	no-commit	f10a19df2f9e3778	Iter 2: verified bit-exact hard-reset equivalence and zero per-frame heap allocs (@budget max_heap_allocs=0) across 28 tests in dev/release/guard, refreshed red proof	holds
+2026-12-28T14:40:36Z	o1-flow-clock-liveness	sync	no-commit	2ef50179d7372792	Iter 2: verified 230s rational clock, Game Over/Time Skip/Victory/90f song_flash bounded termination, refreshed red proof	holds
+2026-12-28T15:10:51Z	o1-core-state	run	no-commit	59a474eb51f08461	exit 0, 1.6 s	holds
+2026-12-28T15:10:53Z	o1-flow-transitions	run	no-commit	5c5356a2a927d682	exit 0, 0.7 s	holds
+2026-12-28T15:10:53Z	o1-input-sram-precondition	run	no-commit	934ffd43bec10676	exit 0, 2.6 s	holds
+2026-12-28T15:10:56Z	o1-raster-sky-hud-postcondition	run	no-commit	9efd40268194f8b2	exit 0, 2.6 s	holds
+2026-12-28T15:10:59Z	o1-zero-alloc-determinism-invariant	run	no-commit	bd8f5b28bda98790	exit 0, 4.3 s	holds
+2026-12-28T15:11:03Z	o1-flow-clock-liveness	run	no-commit	bc39c6ad41fd6139	exit 0, 2.9 s	holds
+2026-12-28T15:11:06Z	o1-core-state	sync	no-commit	59a474eb51f08461	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:11:06Z	o1-flow-transitions	sync	no-commit	5c5356a2a927d682	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:11:06Z	o1-input-sram-precondition	sync	no-commit	934ffd43bec10676	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:11:07Z	o1-raster-sky-hud-postcondition	sync	no-commit	9efd40268194f8b2	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:11:07Z	o1-zero-alloc-determinism-invariant	sync	no-commit	bd8f5b28bda98790	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:11:07Z	o1-flow-clock-liveness	sync	no-commit	bc39c6ad41fd6139	Iteration 3 surgical remediation verified: Defects I2-1..I2-5 + NaN/Inf/Deku-Shield hardening + 34/34 native tests + atomic WASM gate	holds
+2026-12-28T15:37:22Z	o1-core-state	run	no-commit	c0d98d539cde6b55	exit 0, 1.8 s	holds
+2026-12-28T15:37:25Z	o1-core-state	sync	no-commit	c0d98d539cde6b55	Iter4 I3-1: force outdoor sky_zone on Title/FileSelect and reset zone_id to KokiriForest across Title/FileSelect/load_save transitions	holds
+2026-12-28T15:37:25Z	o1-flow-transitions	run	no-commit	1b65a6b65d0a6d7a	exit 0, 1.2 s	holds
+2026-12-28T15:37:26Z	o1-flow-transitions	sync	no-commit	1b65a6b65d0a6d7a	Iter4 I3-1/I3-2: reset zone_id on Title/FileSelect returns and clear minimap_visible/active_boss_hp/collapse_timer_frames in flow_clear_transient_play_state; refreshed verify/red/o1-flow-transitions.txt (picked=14)	holds
+2026-12-28T15:37:26Z	o1-raster-sky-hud-postcondition	run	no-commit	6af7845ab902ed30	exit 0, 2.6 s	holds
+2026-12-28T15:37:29Z	o1-raster-sky-hud-postcondition	sync	no-commit	6af7845ab902ed30	Iter4 hardening: guard Navi reticle projection, minimap offsets, letterbox clamp, and hud_fill_rect* against synthetic extreme/non-finite coordinates	holds
+2026-12-28T15:37:29Z	o1-zero-alloc-determinism-invariant	run	no-commit	d413dfb83449a15b	exit 0, 4.2 s	holds
+2026-12-28T15:37:34Z	o1-zero-alloc-determinism-invariant	sync	no-commit	d413dfb83449a15b	Iter4: verified 0 heap allocations and bit-exact determinism after I3-1/I3-2 remediation	holds
+2026-12-28T15:37:34Z	o1-flow-clock-liveness	run	no-commit	7f055e0bcc1b7c01	exit 0, 2.9 s	holds
+2026-12-28T15:37:37Z	o1-flow-clock-liveness	sync	no-commit	7f055e0bcc1b7c01	Iter4: verified 230s Day/Night clock and bounded Game Over/Time Skip liveness unchanged after I3-1/I3-2 remediation	holds
+2026-12-28T15:37:50Z	o1-input-sram-precondition	run	no-commit	934ffd43bec10676	exit 0, 2.6 s	holds
+2026-12-28T16:36:08Z	o2-world-region-state	add	no-commit	80fb6315e33cba1d	All 21 Overworld Regions (Child & Adult), 10-room Lost Woods directed graph (R-L-R-L-S-L-R, Goron/Zora/Hyrule shortcuts, mist resets), 12 Dungeon entrance seams, 67 validated spawn anchors, <=64B Copy structs, and per-era sky/atmosphere rigs remain valid and mutually reachable	unchecked
+2026-12-28T16:36:09Z	o2-locomotion-epona-story-transitions	add	no-commit	4aa9235b57da94cd	All O2 3D locomotion (analog walk/run, >45deg slope slide, auto-jump, ledge hang/pull-up, fall damage vs landing roll negation, COM roll & tree bonk, Scale diving, Iron/Hover Boots, climbing, Strength push-blocks, lift/throw/Cucco glide), C-Up & Z-target maneuvers, 14-tier Context-A, Epona carrots/fatigue/fence & chasm leaps/bow, and all 21 regional Child & Adult story arcs transition faithfully	unchecked
+2026-12-28T16:36:09Z	o2-gates-time-travel-precondition	add	no-commit	4b2be48fb8e7cdc1	Door of Time (3 Stones + Song of Time), Pedestal Child->Adult & Adult->Child (Forest Medallion + Prelude of Light), Kakariko Nocturne (strictly Hyrule Field entry + 3 Medallions), Child night drawbridge & road/Bunny Hood Stalchild suppression, Scarecrow 8-note song collision validator, and extreme i32 HUD stroke/text bounds strictly reject invalid preconditions	unchecked
+2026-12-28T16:36:09Z	o2-fairies-collectibles-reset-postcondition	add	no-commit	cf58b53b28673a82	All 6 N64 Great Fairy Fountains cost strictly 0 Rupees, grant canonical upgrades & full HP/Magic heal on every visit; 36 Heart Pieces, 100 Gold Skulltulas + 6 tiers, 10 Magic Beans, decoupled Child Mask & Adult Biggoron 11-step trades, 10 mounted Big Poes, and session reset/load_save round-trip cleanly through 4096B CRC32 SRAM	unchecked
+2026-12-28T16:36:09Z	o2-zero-alloc-determinism-invariant	add	no-commit	834191b4495fa4ed	Multi-zone O2 gameplay, locomotion, Epona, culled 3D rendering (<=1100 tris/frame), 48 kHz audio, and 4096B SRAM round-trip execute with strictly 0 heap allocations (@budget(max_heap_allocs: 0)), bit-exact determinism, finite physics, <4096B max WASM stack frame, 0 host imports, and p99 < 16.67 ms	unchecked
+2026-12-28T16:36:10Z	o2-env-timers-clock-liveness	add	no-commit	eb4f339d5b8877be	DMC volcanic heat and Iron Boots underwater drowning countdowns (8s * Max Hearts = 480f/Heart) negate immediately with Goron/Zora Tunic, kill at 0 even under Nayru's Love, refresh cleanly on Bottled Fairy auto-revive, and all bounded timers (230s drawbridge/sunrise, 90f Hover Boots, 150f/300f/540f Scale Dive, 270f Epona fatigue) terminate cleanly	unchecked
+2026-12-28T16:37:07Z	o1-core-state	run	no-commit	a45c838799aeb527	exit 0, 2.1 s	holds
+2026-12-28T16:37:09Z	o1-flow-transitions	run	no-commit	05043bd21f533092	exit 0, 1.3 s	holds
+2026-12-28T16:37:11Z	o1-input-sram-precondition	run	no-commit	934ffd43bec10676	exit 0, 5.1 s	holds
+2026-12-28T16:37:16Z	o1-raster-sky-hud-postcondition	run	no-commit	1fe886ca0598dfd1	exit 0, 4.9 s	holds
+2026-12-28T16:37:21Z	o1-zero-alloc-determinism-invariant	run	no-commit	db9fe6453d4653c3	exit 0, 6.9 s	holds
+2026-12-28T16:37:28Z	o1-flow-clock-liveness	run	no-commit	82037a1754f9dada	exit 0, 5.6 s	holds
+2026-12-28T16:37:33Z	o2-world-region-state	run	no-commit	80fb6315e33cba1d	exit 0, 0.9 s	holds
+2026-12-28T16:37:34Z	o2-locomotion-epona-story-transitions	run	no-commit	4aa9235b57da94cd	exit 0, 1.3 s	holds
+2026-12-28T16:37:35Z	o2-gates-time-travel-precondition	run	no-commit	4b2be48fb8e7cdc1	exit 0, 1.3 s	holds
+2026-12-28T16:37:37Z	o2-fairies-collectibles-reset-postcondition	run	no-commit	cf58b53b28673a82	exit 0, 1.1 s	holds
+2026-12-28T16:37:38Z	o2-zero-alloc-determinism-invariant	run	no-commit	834191b4495fa4ed	exit 0, 4.2 s	holds
+2026-12-28T16:37:42Z	o2-env-timers-clock-liveness	run	no-commit	eb4f339d5b8877be	exit 0, 1.2 s	holds
+2026-12-28T16:37:43Z	o1-core-state	sync	no-commit	a45c838799aeb527	O2 integration verified: all 37 frozen O1 tests, 19 new O2 tests, and WASM32 SIMD128 invariants hold	holds
+2026-12-28T16:37:44Z	o1-flow-transitions	sync	no-commit	05043bd21f533092	O2 integration verified: all 37 frozen O1 tests, 19 new O2 tests, and WASM32 SIMD128 invariants hold	holds
+2026-12-28T16:37:44Z	o1-raster-sky-hud-postcondition	sync	no-commit	1fe886ca0598dfd1	O2 integration verified: all 37 frozen O1 tests, 19 new O2 tests, and WASM32 SIMD128 invariants hold	holds
+2026-12-28T16:37:44Z	o1-zero-alloc-determinism-invariant	sync	no-commit	db9fe6453d4653c3	O2 integration verified: all 37 frozen O1 tests, 19 new O2 tests, and WASM32 SIMD128 invariants hold	holds
+2026-12-28T16:37:44Z	o1-flow-clock-liveness	sync	no-commit	82037a1754f9dada	O2 integration verified: all 37 frozen O1 tests, 19 new O2 tests, and WASM32 SIMD128 invariants hold	holds
+2026-12-29T15:06:29Z	o1-core-state	run	no-commit	0857f6c855c1a1aa	exit 0, 10.5 s	holds
+2026-12-29T15:06:40Z	o1-flow-transitions	run	no-commit	847f0628976505b0	exit 0, 8 s	holds
+2026-12-29T15:06:49Z	o1-raster-sky-hud-postcondition	run	no-commit	6907030ae15d1096	exit 0, 23 s	holds
+2026-12-29T15:07:14Z	o1-zero-alloc-determinism-invariant	run	no-commit	36903272c16b453d	exit 0, 29.7 s	holds
+2026-12-29T15:07:45Z	o1-flow-clock-liveness	run	no-commit	8b142ee6582b5e72	exit 0, 18.2 s	holds
+2026-12-29T15:08:04Z	o2-world-region-state	run	no-commit	1479696183d2b1fe	exit 0, 9.7 s	holds
+2026-12-29T15:08:14Z	o2-locomotion-epona-story-transitions	run	no-commit	7ae0f62e4c6159e2	exit 0, 7.5 s	holds
+2026-12-29T15:08:22Z	o2-gates-time-travel-precondition	run	no-commit	44b352070be534fb	exit 0, 7.2 s	holds
+2026-12-29T15:08:30Z	o2-fairies-collectibles-reset-postcondition	run	no-commit	e5c57114fde3477a	exit 0, 8.1 s	holds
+2026-12-29T15:08:39Z	o2-zero-alloc-determinism-invariant	run	no-commit	be406da1a2cb7e8d	exit 1, 24.7 s	broken
+2026-12-29T15:09:31Z	o2-env-timers-clock-liveness	run	no-commit	82c90329dca1a325	exit 0, 9.5 s	holds
+2026-12-29T15:10:05Z	o1-core-state	sync	no-commit	0857f6c855c1a1aa	O3-O7 integration verified: dungeons, combat/items/ocarina/enemies/bosses, 48kHz audio synth & meshes wired into constants/types/game; constants_ and telemetry_ tests pass	holds
+2026-12-29T15:10:07Z	o1-flow-transitions	sync	no-commit	847f0628976505b0	O3-O7 integration verified: flow.blood updated for O3 dungeon doors/collapse, O4 pause/ocarina/boss transitions & O7 fixes; all flow_ tests pass	holds
+2026-12-29T15:10:08Z	o1-raster-sky-hud-postcondition	sync	no-commit	6907030ae15d1096	O3-O7 integration verified: raster/math3d/sky_hud updated for O3 water badge, O4 ocarina staff/pause/boss HUD & O5 meshes; math3d_, raster_, sky_hud_ tests pass	holds
+2026-12-29T15:10:09Z	o1-zero-alloc-determinism-invariant	sync	no-commit	36903272c16b453d	O3-O7 integration verified: O5 16-voice audio synth & modular 3D meshes wired into game.blood/raster.blood; audio_, starter_3d_, hot_loop_zero_heap tests pass with 0 heap allocs	holds
+2026-12-29T15:10:10Z	o1-flow-clock-liveness	sync	no-commit	8b142ee6582b5e72	O3-O7 integration verified: flow.blood/game.blood 230s Day/Night clock & bounded Game Over/Time Skip transitions preserved; clock_230s, flow_game_over, flow_time_skip pass	holds
+2026-12-29T15:10:11Z	o2-world-region-state	sync	no-commit	1479696183d2b1fe	O3-O7 integration verified: world_data/types/constants/sky_hud preserve all 21 overworld regions, 10-room Lost Woods graph, 12 dungeon seams & 67 spawns; o2_state_ passes	holds
+2026-12-29T15:10:12Z	o2-locomotion-epona-story-transitions	sync	no-commit	7ae0f62e4c6159e2	O3-O7 integration verified: player/world/game/math3d updated with O4 BUG-1..5 & O7 F1..F5 fixes while preserving all O2 locomotion, Epona & story arcs; o2_trans_ passes	holds
+2026-12-29T15:10:13Z	o2-gates-time-travel-precondition	sync	no-commit	44b352070be534fb	O3-O7 integration verified: world/flow/sky_hud preserve Door of Time, Pedestal, Kakariko Nocturne, drawbridge & Scarecrow preconditions; o2_pre_ passes	holds
+2026-12-29T15:10:14Z	o2-fairies-collectibles-reset-postcondition	sync	no-commit	e5c57114fde3477a	O3-O7 integration verified: world/world_data/flow preserve 6 free Great Fairies, collectibles, trades, Big Poes & SRAM round-trip; o2_post_ passes	holds
+2026-12-29T15:10:15Z	o2-env-timers-clock-liveness	sync	no-commit	82c90329dca1a325	O3-O7 integration verified: player/world/flow preserve DMC heat/Iron Boots drowning countdowns, Nayru bypass & bounded timers; o2_live_ passes	holds
+2026-12-29T15:11:05Z	o3-dungeon-rooms-state	add	no-commit	f6e760b71c707643	All 12 dungeons (ZoneId 21..=32) and all 108 rooms satisfy <=200 Room-0 tri budget, bounded door/chest/switch pools, valid spawn anchors, and canonical parent overworld exit portals	unchecked
+2026-12-29T15:11:06Z	o3-dungeon-playthrough-transitions	add	no-commit	f6e760b71c707643	All 12 dungeon playthroughs (Child dungeons 1-3, Ice/Well/GTG mini-dungeons, Forest twisted corridors, Fire 9 Gorons & no-fall drop, Water 6 keys & 3 levels, Shadow Lens/ferry, Spirit dual-era mirror, Ganon's Castle 6 barriers & 3:00 collapse escape, and live controller/Ocarina/barred-door interactions) transition faithfully	unchecked
+2026-12-29T15:11:08Z	o3-dag-softlock-liveness	add	no-commit	f6e760b71c707643	Formal exhaustive key-permutation verification proves all 12 dungeons softlock-free, Kahn topological sort proves the progression DAG acyclic, Fire-before-Forest and Spirit-before-Shadow non-linear routes remain solvable without optional Epona/Ice Arrows, and ablating any of the 22 mandatory gates blocks Victory	unchecked
+2026-12-29T15:11:09Z	o3-dungeon-zero-alloc-sram-invariant	add	no-commit	f6e760b71c707643	Dungeon room transitions, Water Temple Lullaby height changes, Ganon's Castle collapse ticks, and Farore's Wind SET/RETURN/DISPEL execute with strictly zero heap allocations (@budget(max_heap_allocs: 0)) and round-trip losslessly through 4096B CRC32 SRAM	unchecked
+2026-12-29T15:11:10Z	o4-combat-items-state	add	no-commit	6feea480bb1cab91	All O4 Copy structs stay <=64B, the weapon damage chart and 8-hit Giant's Knife break / Biggoron permanence hold, Deku/Hylian/Mirror shield rules and Double Defense/Bottled Fairy auto-revive work, and the 4-page Pause subscreen, age locks, all 18 C-items, Goddess Spells, and 13 Bottle contents remain valid	unchecked
+2026-12-29T15:11:11Z	o4-ocarina-songs-transitions	add	no-commit	d5d5377c3b12ae18	Live 5-note D-Dorian Ocarina playback (Z flat, R sharp, stick pitch bend, L/X vibrato -> 19 chromatic pitches) recognizes all 6 Normal Songs, all 6 Warp Songs with world/dungeon effects and boss-room warp refusal, and the 8-note Scarecrow's Song	unchecked
+2026-12-29T15:11:12Z	o4-bestiary-bosses-postcondition	add	no-commit	befcb01910d4ce05	All 17+ bestiary enemy families, all 8 dungeon minibosses, and all 10 major bosses (Gohma through Twinrova 3-charge Mirror absorb, Ganondorf Light Arrow & 3:00 Collapse, and Ganon Phase 1 1-dmg clamp + Phase 2 Master Sword Final Blow kill lock -> VictoryCredits) resolve canonical combat rules and rewards	unchecked
+2026-12-29T15:11:13Z	o4-combat-zero-alloc-invariant	add	no-commit	2642ba86ee9fea12	Active combat, item/projectile spawning, Ocarina recital, Pause navigation, bestiary AI, and boss encounters execute with strictly zero heap allocations (@budget(max_heap_allocs: 0))	unchecked
+2026-12-29T15:11:14Z	o5-audio-synth-scores-postcondition	add	no-commit	22ee0933e07dd32c	All 16 clean-room original music tracks synthesize distinct finite clamped [-1.0, 1.0] DC-centered PCM with RMS > 0, combat crossfade elevates energy, all 47 spatial 3D SFX cues attenuate cleanly by distance, and the 2-voice Ocarina flute tracks exact frequencies with pitch bend and vibrato	unchecked
+2026-12-29T15:11:16Z	o5-meshes-budget-postcondition	add	no-commit	317d4d210ab8f6c3	Modular clean-room 3D low-poly meshes for all 21 overworld regions (Child & Adult), all 12 dungeons, Link tunic/sword/shield variants, Epona, enemies, and all 10 major bosses render non-blank frames (>=8 unique colors) strictly within <=1,100 visible triangles per frame	unchecked
+2026-12-29T15:11:17Z	o5-audio-mesh-zero-alloc-determinism-invariant	add	no-commit	1cb9b1bbb6a6100a	Audio voice/descriptor structs stay <=64B, the 8192-sample reverb buffer lives strictly on the heap (<512B AudioState), two independent GameState instances stay bit-exact across RGBA/PCM/telemetry/SRAM, and full step+render+audio+mesh frames execute with zero heap allocations (@budget(max_heap_allocs: 0))	unchecked
+2026-12-29T15:11:19Z	o6-viewport-loop-state	add	no-commit	e8742b45dbad00c2	The responsive mobile PWA viewport renders a crisp 4:3 pixelated 320x240 3D canvas with zero Portrait 100dvh or Landscape 3-column overlap, no iOS backdrop-blur, strict 60Hz fixed-step rAF pacing on 120Hz ProMotion displays, and desktop touch-deck toggling	unchecked
+2026-12-29T15:11:20Z	o6-controls-ocarina-transitions	add	no-commit	696df0d7ea5934dc	Touch, keyboard, and gamepad controls enforce WCAG >=44x44px hit targets, 360-degree virtual analog stick polarity/deadzone, 4-finger multi-touch, Z-Target Hold/Toggle persistence, and telemetry-driven #ocarina-pad auto-morphing with 8 canonical note/modifier keys and <dialog id='song-sheet-dialog'>	unchecked
+2026-12-29T15:11:21Z	o6-audio-haptics-postcondition	add	no-commit	060b23d9ac19aff7	Dual-path Web Audio unlocks from strict-autoplay suspension on first gesture with iOS audioSession='playback', streams live PCM via Path A AudioWorklet and Path B BufferSource fallback with measurable AnalyserNode AC-RMS and mute attenuation, and fires guarded Android haptics error-free on iPhone WebKit	unchecked
+2026-12-29T15:11:22Z	o6-pwa-sram-subpath-invariant	add	no-commit	37ff6eb7a62013c2	4096B OOTB CRC32 SRAM persists in localStorage across reload and round-trips via .osave export/import, relative ./ manifest.webmanifest & sw.js precache run cleanly under strict /ocarina-blood/ subpath mount with 0 404s, 0 out-of-prefix leaks, 0 COOP/COEP headers, and PIL-verified PWA/Apple icons	unchecked
+2026-12-29T15:11:34Z	o3-dungeon-rooms-state	run	no-commit	f6e760b71c707643	exit 0, 8.9 s	holds
+2026-12-29T15:11:44Z	o3-dungeon-playthrough-transitions	run	no-commit	f6e760b71c707643	exit 0, 7.2 s	holds
+2026-12-29T15:11:52Z	o3-dag-softlock-liveness	run	no-commit	f6e760b71c707643	exit 0, 2.9 s	holds
+2026-12-29T15:11:55Z	o3-dungeon-zero-alloc-sram-invariant	run	no-commit	f6e760b71c707643	exit 0, 7.7 s	holds
+2026-12-29T15:12:04Z	o4-combat-items-state	run	no-commit	6feea480bb1cab91	exit 0, 34.7 s	holds
+2026-12-29T15:12:40Z	o4-ocarina-songs-transitions	run	no-commit	d5d5377c3b12ae18	exit 0, 6.6 s	holds
+2026-12-29T15:12:48Z	o4-bestiary-bosses-postcondition	run	no-commit	befcb01910d4ce05	exit 0, 21.5 s	holds
+2026-12-29T15:13:10Z	o4-combat-zero-alloc-invariant	run	no-commit	2642ba86ee9fea12	exit 0, 7.9 s	holds
+2026-12-29T15:13:20Z	o5-audio-synth-scores-postcondition	run	no-commit	22ee0933e07dd32c	exit 0, 18.4 s	holds
+2026-12-29T15:13:39Z	o5-meshes-budget-postcondition	run	no-commit	317d4d210ab8f6c3	exit 0, 16.3 s	holds
+2026-12-29T15:13:56Z	o5-audio-mesh-zero-alloc-determinism-invariant	run	no-commit	1cb9b1bbb6a6100a	exit 0, 15.1 s	holds
+2026-12-29T15:14:22Z	o6-viewport-loop-state	run	no-commit	e8742b45dbad00c2	exit 0, 34.4 s	holds
+2026-12-29T15:14:56Z	o6-controls-ocarina-transitions	run	no-commit	696df0d7ea5934dc	exit 0, 56.4 s	holds
+2026-12-29T15:15:53Z	o6-audio-haptics-postcondition	run	no-commit	060b23d9ac19aff7	exit 0, 25.7 s	holds
+2026-12-29T15:16:20Z	o6-pwa-sram-subpath-invariant	run	no-commit	37ff6eb7a62013c2	exit 0, 22.8 s	holds
+2026-12-29T15:18:47Z	o2-zero-alloc-determinism-invariant	run	no-commit	be406da1a2cb7e8d	exit 0, 5 s	holds
+2026-12-29T15:19:12Z	o2-zero-alloc-determinism-invariant	sync	no-commit	be406da1a2cb7e8d	Verified after brightness post-pass and O5/O7 engine fixes	holds
+2026-12-29T15:23:48Z	o5-audio-synth-scores-postcondition	run	no-commit	22ee0933e07dd32c	exit 0, 4.6 s	holds
+2026-12-29T15:23:53Z	o5-meshes-budget-postcondition	run	no-commit	317d4d210ab8f6c3	exit 0, 3.4 s	holds
+2026-12-29T15:23:57Z	o5-audio-mesh-zero-alloc-determinism-invariant	run	no-commit	1cb9b1bbb6a6100a	exit 0, 3.3 s	holds
+2026-12-29T15:24:00Z	o6-viewport-loop-state	run	no-commit	e8742b45dbad00c2	exit 0, 16.1 s	holds
+2026-12-29T15:24:17Z	o6-controls-ocarina-transitions	run	no-commit	696df0d7ea5934dc	exit 0, 31 s	holds
+2026-12-29T15:24:48Z	o6-audio-haptics-postcondition	run	no-commit	060b23d9ac19aff7	exit 0, 18.1 s	holds
+2026-12-29T15:25:06Z	o6-pwa-sram-subpath-invariant	run	no-commit	37ff6eb7a62013c2	exit 0, 11.9 s	holds

@@ -1,0 +1,24 @@
+# Seeded defect red-proof for o1-zero-alloc-determinism-invariant
+# Defect: Inject per-frame heap Vec.filled(64, 0u8) inside GameState.step_frame (game.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "audio_" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "starter_3d_" && PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "hot_loop_zero_heap") || { echo "FAIL o1-zero-alloc-determinism-invariant check_failed"; exit 1; }
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=0 refused=0
+query-v2 test scope=workspace
+ocarina.core.hot_loop_zero_heap_allocations_budget (depth 0, Direct) native
+  fail cases=1: blood trap: heap_budget_exceeded in ocarina_core:ocarina.core.GameState.step_frame at ocarina_core/src/game.blood:965
+backtrace:
+  #0 __blood_rt_trap (0x55f5a7b49451)
+  #1 std.rt.buf_alloc_zeroed_buf_aligned (0x55f5a7bc31e5)
+  #2 std.rt.buf_alloc_zeroed_buf (0x55f5a7bad87e)
+  #3 ocarina_core_ocarina.core.GameState.step_frame (0x55f5a7b5814a)
+  #4 ocarina_core_ocarina.core.run_hot_loop_zero_alloc (0x55f5a7b647b4)
+  #5 ocarina_core_ocarina.core.hot_loop_zero_heap_allocations_budget (0x55f5a7b7d558)
+  #6 entry.report (0x55f5a7b8724b)
+  #7 main (0x55f5a7b875d8)
+  #8 0x7fce32a241c9
+  #9 0x7fce32a2428a
+  #10 _start (0x55f5a7b492a4)
+
+  rerun: blood test ocarina.core.hot_loop_zero_heap_allocations_budget --engine native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+FAIL o1-zero-alloc-determinism-invariant check_failed

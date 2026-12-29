@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o3-dag-softlock-liveness
+# Defect: Require DAG_BIT_FOREST_MED to obtain Megaton Hammer in DAG_RULES (dungeon_data.blood), breaking Fire-before-Forest non-linear solvability
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o3_formal_") || { echo "FAIL o3-dag-softlock-liveness check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o3_formal_glitchless_solvability_dag_and_non_linear_order_proofs (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o3_formal_glitchless_solvability_dag_and_non_linear_order_proofs (ocarina_core/tests/dungeon_dag_tests.blood:904)
+0 == 0
+
+  rerun: blood test ocarina.core.o3_formal_glitchless_solvability_dag_and_non_linear_order_proofs --engine native
+listed=0 picked=2 executed=2 passed=1 failed=1 skipped=0 refused=0
+FAIL o3-dag-softlock-liveness check_failed

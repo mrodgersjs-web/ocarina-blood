@@ -1,0 +1,23 @@
+# Seeded defect red-proof for o2-zero-alloc-determinism-invariant
+# Defect: Inject Vec.filled(32u64, move 0u8) heap allocation inside world_rebuild_active_zone in world.blood
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o2_inv_" && ./scripts/build_wasm.sh) || { echo "FAIL o2-zero-alloc-determinism-invariant check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o2_inv_zero_heap_alloc_multi_zone_locomotion_epona_budget (depth 0, Direct) native
+  fail cases=1: blood trap: heap_budget_exceeded in ocarina_core:ocarina.core.world_rebuild_active_zone at ocarina_core/src/world.blood:760
+backtrace:
+  #0 __blood_rt_trap (0x55a365920111)
+  #1 std.rt.buf_alloc_zeroed_buf_aligned (0x55a3659c7d65)
+  #2 std.rt.buf_alloc_zeroed_buf (0x55a3659b23fe)
+  #3 ocarina_core_ocarina.core.world_rebuild_active_zone (0x55a36593996e)
+  #4 ocarina_core_ocarina.core.world_transition_zone (0x55a365960988)
+  #5 ocarina_core_ocarina.core.o2_run_zero_alloc_tour (0x55a36592c322)
+  #6 ocarina_core_ocarina.core.o2_inv_zero_heap_alloc_multi_zone_loco (0x55a36592c142)
+  #7 entry.report (0x55a36598bde5)
+  #8 main (0x55a36598c178)
+  #9 0x7f60574221c9
+  #10 0x7f605742228a
+  #11 _start (0x55a36591ff64)
+
+  rerun: blood test ocarina.core.o2_inv_zero_heap_alloc_multi_zone_locomotion_epona_budget --engine native
+listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0
+FAIL o2-zero-alloc-determinism-invariant check_failed

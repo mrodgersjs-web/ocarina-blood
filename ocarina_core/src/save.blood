@@ -1,0 +1,774 @@
+namespace ocarina.core
+
+// Deterministic 4096-Byte 3-Slot Binary SRAM ("OOTB" v1 + std.hash.crc32)
+// Exact Layout: 16B Header + 3 * 1356B SaveSlot + 8B Zero Tail + 4B IEEE CRC32 = 4096B
+// Strictly atomic two-pass deserialize + zero-alloc scratch slot copy + canonical telemetry remaps
+
+// GlobalOptions Bit Packing
+
+pub fn GlobalOptions.default() -> GlobalOptions {
+    GlobalOptions {
+        sound_mode: SOUND_STEREO,
+        z_target_mode: ZTARGET_SWITCH,
+        brightness: BRIGHTNESS_DEFAULT,
+        invert_aim_y: false,
+        invert_cam_x: false,
+    }
+}
+
+pub fn GlobalOptions.pack(o: GlobalOptions) -> u16 {
+    let v: u16 = (o.sound_mode & 3u8).to_u16()
+    v |= ((o.z_target_mode & 1u8).to_u16()) << 2u16
+    v |= ((o.brightness & 3u8).to_u16()) << 3u16
+    if o.invert_aim_y {
+        v |= 1u16 << 5u16
+    }
+    if o.invert_cam_x {
+        v |= 1u16 << 6u16
+    }
+    v
+}
+
+pub fn GlobalOptions.unpack(raw: u16) -> GlobalOptions {
+    GlobalOptions {
+        sound_mode: (raw & 0x0003u16).to_u8(),
+        z_target_mode: ((raw >> 2u16) & 1u16).to_u8(),
+        brightness: ((raw >> 3u16) & 3u16).to_u8(),
+        invert_aim_y: (raw & 0x0020u16) != 0u16,
+        invert_cam_x: (raw & 0x0040u16) != 0u16,
+    }
+}
+
+// Name Character Validation (A-Z, 0-9, space, '-', '.', '!')
+
+pub fn is_valid_name_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 32u8
+        || b == 45u8
+        || b == 46u8
+        || b == 33u8
+}
+
+// Canonical Telemetry Remap Helpers (PROJECT.md § Interface Contracts #4)
+
+// Exact N64 1/16th Heart -> Quarter Heart Display Rounding:
+// 0 -> 0, 1..=5 -> 1, 6..=10 -> 2, 11..=15 -> 3, 16 -> 4 per heart
+pub fn hp_sixteenths_to_quarters(hp16: u16) -> u32 {
+    let full_hearts = (hp16 >> 4u16).to_u32()
+    let rem = hp16 & 15u16
+    let extra = if rem == 0u16 {
+        0u32
+    } else if rem <= 5u16 {
+        1u32
+    } else if rem <= 10u16 {
+        2u32
+    } else {
+        3u32
+    }
+    full_hearts * 4u32 + extra
+}
+
+// Exact bit-order remap:
+// SaveSlot.medallions (b0=Forest, b1=Fire, b2=Water, b3=Spirit, b4=Shadow, b5=Light)
+// -> telemetry[13] (b0=Emerald, b1=Ruby, b2=Sapphire, b3=Light, b4=Forest, b5=Fire, b6=Water, b7=Shadow, b8=Spirit)
+pub fn pack_telemetry_stones_medallions(stones: u8, meds: u8) -> u32 {
+    let out: u32 = (stones & 0x07u8).to_u32()
+    if (meds & MED_LIGHT) != 0u8 {
+        out |= 1u32 << 3u32
+    }
+    if (meds & MED_FOREST) != 0u8 {
+        out |= 1u32 << 4u32
+    }
+    if (meds & MED_FIRE) != 0u8 {
+        out |= 1u32 << 5u32
+    }
+    if (meds & MED_WATER) != 0u8 {
+        out |= 1u32 << 6u32
+    }
+    if (meds & MED_SHADOW) != 0u8 {
+        out |= 1u32 << 7u32
+    }
+    if (meds & MED_SPIRIT) != 0u8 {
+        out |= 1u32 << 8u32
+    }
+    out
+}
+
+// Exact bit-order remap:
+// DungeonRec.dungeon_items (b0=BossKey, b1=Compass, b2=Map)
+// -> telemetry[12] (b0..7=small_keys, b8=BossKey, b9=Map, b10=Compass)
+pub fn pack_telemetry_keys(slot: SaveSlot, zone_id: u16) -> u32 {
+    if zone_id < ZONE_DEKU_TREE || zone_id > ZONE_GANONS_CASTLE {
+        return 0u32
+    }
+    let d_idx = (zone_id - ZONE_DEKU_TREE).to_u64()
+    if d_idx >= slot.dungeons.len() {
+        return 0u32
+    }
+    let rec = slot.dungeons[d_idx]
+    let out: u32 = rec.small_keys.to_u32() & 0xFFu32
+    if (rec.dungeon_items & DUNGEON_ITEM_BOSS_KEY) != 0u8 {
+        out |= 1u32 << 8u32
+    }
+    if (rec.dungeon_items & DUNGEON_ITEM_MAP) != 0u8 {
+        out |= 1u32 << 9u32
+    }
+    if (rec.dungeon_items & DUNGEON_ITEM_COMPASS) != 0u8 {
+        out |= 1u32 << 10u32
+    }
+    out
+}
+
+// Constructors & In-Place Resets
+
+pub fn FaroresWind.empty() -> FaroresWind {
+    FaroresWind {
+        pos_x: 0i32,
+        pos_y: 0i32,
+        pos_z: 0i32,
+        room_id: 0u16,
+        yaw: 0u16,
+        active: 0u8,
+        dungeon_id: 0u8,
+        pad0: 0u8,
+        pad1: 0u8,
+    }
+}
+
+pub fn DungeonRec.empty() -> DungeonRec {
+    DungeonRec {
+        chests_opened: 0u64,
+        switches: 0u64,
+        doors_unlocked: 0u64,
+        rooms_visited: 0u64,
+        collectibles: 0u64,
+        minibosses_cleared: 0u64,
+        dungeon_items: 0u8,
+        small_keys: 0u8,
+        small_keys_used: 0u8,
+        special_mask: 0u8,
+    }
+}
+
+pub fn SaveSlot.new_empty() -> SaveSlot {
+    SaveSlot {
+        play_time_frames: 0u64,
+        saved_pos_x: 0i32,
+        saved_pos_y: 0i32,
+        saved_pos_z: 0i32,
+        slot_flags: 0u32,
+        farores_wind: FaroresWind.empty(),
+        death_count: 0u16,
+        spawn_zone_id: ZONE_KOKIRI_FOREST,
+        spawn_entrance_id: 0u16,
+        day_time: TIME_MORNING_DEFAULT,
+        saved_yaw: 0u16,
+        hp_sixteenths: START_HP_SIXTEENTHS,
+        max_hp_sixteenths: START_HP_SIXTEENTHS,
+        rupees: 0u16,
+        skulltula_tokens: 0u16,
+        upgrades_packed: 0u16,
+        songs_mask: 0u16,
+        occupied: 0u8,
+        era: ERA_CHILD,
+        is_night: 0u8,
+        weather: 0u8,
+        quest_completed: 0u8,
+        epona_unlocked: 0u8,
+        heart_pieces_partial: 0u8,
+        magic: 0u8,
+        max_magic: 0u8,
+        giants_knife_durability: 0u8,
+        big_poe_count: 0u8,
+        magic_beans_bought: 0u8,
+        swords_owned: 0u8,
+        shields_owned: 0u8,
+        tunics_owned: TUNIC_KOKIRI_BIT,
+        boots_owned: BOOTS_KOKIRI_BIT,
+        equipped_mask_id: 0u8,
+        spiritual_stones: 0u8,
+        medallions: 0u8,
+        quest_misc: 0u8,
+        scarecrow_len: 0u8,
+        player_name: [32u8; 8],
+        equipped_gear: [0u8, 0u8, 1u8, 1u8],
+        child_buttons: [ITEM_EMPTY; 4],
+        adult_buttons: [ITEM_EMPTY; 4],
+        inventory_slots: [ITEM_EMPTY; 24],
+        ammo: [0u8; 7],
+        scarecrow_notes: [0u8; 8],
+        skulltula_bits: [0u8; 16],
+        heart_piece_bits: [0u8; 8],
+        milestone_bits: [0u8; 8],
+        overworld_flags: [0u8; 32],
+        story_flags: [0u8; 32],
+        dungeons: Vec.filled(SRAM_DUNGEON_COUNT, move DungeonRec.empty()),
+    }
+}
+
+pub fn SaveSlot.reset_empty(mut slot: SaveSlot) {
+    slot.play_time_frames = 0u64
+    slot.saved_pos_x = 0i32
+    slot.saved_pos_y = 0i32
+    slot.saved_pos_z = 0i32
+    slot.slot_flags = 0u32
+    slot.farores_wind = FaroresWind.empty()
+    slot.death_count = 0u16
+    slot.spawn_zone_id = ZONE_KOKIRI_FOREST
+    slot.spawn_entrance_id = 0u16
+    slot.day_time = TIME_MORNING_DEFAULT
+    slot.saved_yaw = 0u16
+    slot.hp_sixteenths = START_HP_SIXTEENTHS
+    slot.max_hp_sixteenths = START_HP_SIXTEENTHS
+    slot.rupees = 0u16
+    slot.skulltula_tokens = 0u16
+    slot.upgrades_packed = 0u16
+    slot.songs_mask = 0u16
+    slot.occupied = 0u8
+    slot.era = ERA_CHILD
+    slot.is_night = 0u8
+    slot.weather = 0u8
+    slot.quest_completed = 0u8
+    slot.epona_unlocked = 0u8
+    slot.heart_pieces_partial = 0u8
+    slot.magic = 0u8
+    slot.max_magic = 0u8
+    slot.giants_knife_durability = 0u8
+    slot.big_poe_count = 0u8
+    slot.magic_beans_bought = 0u8
+    slot.swords_owned = 0u8
+    slot.shields_owned = 0u8
+    slot.tunics_owned = TUNIC_KOKIRI_BIT
+    slot.boots_owned = BOOTS_KOKIRI_BIT
+    slot.equipped_mask_id = 0u8
+    slot.spiritual_stones = 0u8
+    slot.medallions = 0u8
+    slot.quest_misc = 0u8
+    slot.scarecrow_len = 0u8
+    slot.player_name = [32u8; 8]
+    slot.equipped_gear = [0u8, 0u8, 1u8, 1u8]
+    slot.child_buttons = [ITEM_EMPTY; 4]
+    slot.adult_buttons = [ITEM_EMPTY; 4]
+    slot.inventory_slots = [ITEM_EMPTY; 24]
+    slot.ammo = [0u8; 7]
+    slot.scarecrow_notes = [0u8; 8]
+    slot.skulltula_bits = [0u8; 16]
+    slot.heart_piece_bits = [0u8; 8]
+    slot.milestone_bits = [0u8; 8]
+    slot.overworld_flags = [0u8; 32]
+    slot.story_flags = [0u8; 32]
+    let d: u64 = 0u64
+    while d < slot.dungeons.len() {
+        slot.dungeons[d] = DungeonRec.empty()
+        d += 1u64
+    }
+}
+
+pub fn SaveSlot.init_new_quest(mut slot: SaveSlot, name: [u8; 8]) {
+    slot.reset_empty()
+    slot.occupied = 1u8
+    let any_non_space = false
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let ch = name[i]
+        if is_valid_name_byte(ch) {
+            slot.player_name[i] = ch
+            if ch != 32u8 {
+                any_non_space = true
+            }
+        } else {
+            slot.player_name[i] = 32u8
+        }
+        i += 1u64
+    }
+    if !any_non_space {
+        slot.player_name = [76u8, 73u8, 78u8, 75u8, 32u8, 32u8, 32u8, 32u8]
+    }
+}
+
+pub fn SaveData.new() -> SaveData {
+    let slots = Vec.with_capacity<SaveSlot>(SRAM_SLOT_COUNT)
+    slots.push(SaveSlot.new_empty())
+    slots.push(SaveSlot.new_empty())
+    slots.push(SaveSlot.new_empty())
+    SaveData {
+        options: GlobalOptions.default(),
+        last_active_slot: NO_ACTIVE_SLOT,
+        save_revision: 0u32,
+        slots: move slots,
+        slot_scratch: Vec.filled(SRAM_SLOT_BYTES, move 0u8),
+        dirty: false,
+    }
+}
+
+pub fn SaveData.reset_all(mut save: SaveData) {
+    save.options = GlobalOptions.default()
+    save.last_active_slot = NO_ACTIVE_SLOT
+    save.save_revision = 0u32
+    let i: u64 = 0u64
+    while i < save.slots.len() {
+        save.slots[i].reset_empty()
+        i += 1u64
+    }
+    save.dirty = false
+}
+
+pub fn SaveData.bump_revision(mut save: SaveData) {
+    if save.save_revision < 0xFFFF_FFFFu32 {
+        save.save_revision += 1u32
+    }
+}
+
+// Per-Slot Binary Serialization (Exact 1356-Byte Schema)
+
+priv fn save_write_slot(slot: SaveSlot, mut dst: [u8], base: u64) {
+    dst[base + 0u64] = slot.occupied
+    dst[base + 1u64] = slot.era
+    let i: u64 = 0u64
+    while i < 8u64 {
+        dst[base + 2u64 + i] = slot.player_name[i]
+        i += 1u64
+    }
+    std.bytes.store_u16_le_slice(mut dst, base + 10u64, slot.death_count)
+    std.bytes.store_u16_le_slice(mut dst, base + 12u64, slot.spawn_zone_id)
+    std.bytes.store_u16_le_slice(mut dst, base + 14u64, slot.spawn_entrance_id)
+    std.bytes.store_u16_le_slice(mut dst, base + 16u64, slot.day_time)
+    dst[base + 18u64] = slot.is_night
+    dst[base + 19u64] = slot.weather
+    std.bytes.store_u64_le_slice(mut dst, base + 20u64, slot.play_time_frames)
+    std.bytes.store_u32_le_slice(mut dst, base + 28u64, slot.saved_pos_x.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, base + 32u64, slot.saved_pos_y.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, base + 36u64, slot.saved_pos_z.to_u32())
+    std.bytes.store_u16_le_slice(mut dst, base + 40u64, slot.saved_yaw)
+    dst[base + 42u64] = slot.quest_completed
+    dst[base + 43u64] = slot.epona_unlocked
+    std.bytes.store_u32_le_slice(mut dst, base + 44u64, slot.slot_flags)
+    std.bytes.store_u16_le_slice(mut dst, base + 48u64, slot.hp_sixteenths)
+    std.bytes.store_u16_le_slice(mut dst, base + 50u64, slot.max_hp_sixteenths)
+    dst[base + 52u64] = slot.heart_pieces_partial
+    dst[base + 53u64] = slot.magic
+    dst[base + 54u64] = slot.max_magic
+    dst[base + 55u64] = slot.giants_knife_durability
+    std.bytes.store_u16_le_slice(mut dst, base + 56u64, slot.rupees)
+    std.bytes.store_u16_le_slice(mut dst, base + 58u64, slot.skulltula_tokens)
+    dst[base + 60u64] = slot.big_poe_count
+    dst[base + 61u64] = slot.magic_beans_bought
+    // 62..72 reserved_vitals zeroed by outer fill
+
+    dst[base + 72u64] = slot.swords_owned
+    dst[base + 73u64] = slot.shields_owned
+    dst[base + 74u64] = slot.tunics_owned
+    dst[base + 75u64] = slot.boots_owned
+    std.bytes.store_u16_le_slice(mut dst, base + 76u64, slot.upgrades_packed)
+    i = 0u64
+    while i < 4u64 {
+        dst[base + 78u64 + i] = slot.equipped_gear[i]
+        dst[base + 82u64 + i] = slot.child_buttons[i]
+        dst[base + 86u64 + i] = slot.adult_buttons[i]
+        i += 1u64
+    }
+    dst[base + 90u64] = slot.equipped_mask_id
+    // 91..104 reserved_equip zeroed
+
+    i = 0u64
+    while i < 24u64 {
+        dst[base + 104u64 + i] = slot.inventory_slots[i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 7u64 {
+        dst[base + 128u64 + i] = slot.ammo[i]
+        i += 1u64
+    }
+    // 135..152 reserved_inv zeroed
+
+    dst[base + 152u64] = slot.spiritual_stones
+    dst[base + 153u64] = slot.medallions
+    std.bytes.store_u16_le_slice(mut dst, base + 154u64, slot.songs_mask)
+    dst[base + 156u64] = slot.quest_misc
+    dst[base + 157u64] = slot.scarecrow_len
+    i = 0u64
+    while i < 8u64 {
+        dst[base + 158u64 + i] = slot.scarecrow_notes[i]
+        i += 1u64
+    }
+    // 166..184 reserved_quest zeroed
+
+    dst[base + 184u64] = slot.farores_wind.active
+    dst[base + 185u64] = slot.farores_wind.dungeon_id
+    std.bytes.store_u16_le_slice(mut dst, base + 186u64, slot.farores_wind.room_id)
+    std.bytes.store_u32_le_slice(mut dst, base + 188u64, slot.farores_wind.pos_x.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, base + 192u64, slot.farores_wind.pos_y.to_u32())
+    std.bytes.store_u32_le_slice(mut dst, base + 196u64, slot.farores_wind.pos_z.to_u32())
+    std.bytes.store_u16_le_slice(mut dst, base + 200u64, slot.farores_wind.yaw)
+    // 202..208 fw pad zeroed
+
+    i = 0u64
+    while i < 16u64 {
+        dst[base + 208u64 + i] = slot.skulltula_bits[i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 8u64 {
+        dst[base + 224u64 + i] = slot.heart_piece_bits[i]
+        dst[base + 232u64 + i] = slot.milestone_bits[i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 32u64 {
+        dst[base + 240u64 + i] = slot.overworld_flags[i]
+        dst[base + 272u64 + i] = slot.story_flags[i]
+        i += 1u64
+    }
+    // 304..336 reserved_world zeroed
+
+    let d: u64 = 0u64
+    while d < SRAM_DUNGEON_COUNT && d < slot.dungeons.len() {
+        let doff = base + 336u64 + d * SRAM_DUNGEON_BYTES
+        let rec = slot.dungeons[d]
+        dst[doff + 0u64] = rec.dungeon_items
+        dst[doff + 1u64] = rec.small_keys
+        dst[doff + 2u64] = rec.small_keys_used
+        dst[doff + 3u64] = rec.special_mask
+        std.bytes.store_u64_le_slice(mut dst, doff + 4u64, rec.chests_opened)
+        std.bytes.store_u64_le_slice(mut dst, doff + 12u64, rec.switches)
+        std.bytes.store_u64_le_slice(mut dst, doff + 20u64, rec.doors_unlocked)
+        std.bytes.store_u64_le_slice(mut dst, doff + 28u64, rec.rooms_visited)
+        std.bytes.store_u64_le_slice(mut dst, doff + 36u64, rec.collectibles)
+        std.bytes.store_u64_le_slice(mut dst, doff + 44u64, rec.minibosses_cleared)
+        // 52..68 reserved_dungeon zeroed
+        d += 1u64
+    }
+}
+
+priv fn save_validate_slot_bytes(raw: [u8], base: u64) -> bool {
+    let occupied = raw[base + 0u64]
+    if occupied > 1u8 {
+        return false
+    }
+    if raw[base + 1u64] > 1u8 {
+        return false
+    }
+    let any_non_space = false
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let ch = raw[base + 2u64 + i]
+        if !is_valid_name_byte(ch) {
+            return false
+        }
+        if ch != 32u8 {
+            any_non_space = true
+        }
+        i += 1u64
+    }
+    if occupied == 1u8 && !any_non_space {
+        return false
+    }
+    let spawn_zone = std.bytes.load_u16_le(raw, base + 12u64)
+    if spawn_zone >= ZONE_COUNT {
+        return false
+    }
+    if raw[base + 18u64] > 1u8 || raw[base + 19u64] > 1u8 {
+        return false
+    }
+    if raw[base + 42u64] > 1u8 || raw[base + 43u64] > 1u8 {
+        return false
+    }
+    let hp = std.bytes.load_u16_le(raw, base + 48u64)
+    let max_hp = std.bytes.load_u16_le(raw, base + 50u64)
+    if max_hp < START_HP_SIXTEENTHS || max_hp > MAX_HP_SIXTEENTHS || (max_hp & 15u16) != 0u16 {
+        return false
+    }
+    if hp > max_hp {
+        return false
+    }
+    if raw[base + 52u64] > 3u8 {
+        return false
+    }
+    let magic = raw[base + 53u64]
+    let max_magic = raw[base + 54u64]
+    if max_magic != MAGIC_NONE && max_magic != MAGIC_SINGLE && max_magic != MAGIC_DOUBLE {
+        return false
+    }
+    if magic > max_magic {
+        return false
+    }
+    if raw[base + 55u64] > 8u8 {
+        return false
+    }
+    let rupees = std.bytes.load_u16_le(raw, base + 56u64)
+    let skulls = std.bytes.load_u16_le(raw, base + 58u64)
+    if rupees > WALLET_GIANT_MAX || skulls > 100u16 {
+        return false
+    }
+    if raw[base + 60u64] > 10u8 || raw[base + 61u64] > 10u8 {
+        return false
+    }
+    if raw[base + 72u64] > 0x0Fu8 || raw[base + 73u64] > 0x07u8
+        || raw[base + 74u64] > 0x07u8 || raw[base + 75u64] > 0x07u8 {
+        return false
+    }
+    i = 0u64
+    while i < 4u64 {
+        if raw[base + 78u64 + i] > 3u8 {
+            return false
+        }
+        i += 1u64
+    }
+    if raw[base + 90u64] > 8u8 {
+        return false
+    }
+    if raw[base + 152u64] > 0x07u8 || raw[base + 153u64] > 0x3Fu8 {
+        return false
+    }
+    let songs = std.bytes.load_u16_le(raw, base + 154u64)
+    if songs > 0x1FFFu16 {
+        return false
+    }
+    if raw[base + 156u64] > 0x03u8 {
+        return false
+    }
+    let sc_len = raw[base + 157u64]
+    if sc_len != 0u8 && sc_len != 8u8 {
+        return false
+    }
+    i = 0u64
+    while i < 8u64 {
+        if raw[base + 158u64 + i] > 4u8 {
+            return false
+        }
+        i += 1u64
+    }
+    if raw[base + 184u64] > 1u8 {
+        return false
+    }
+    let d: u64 = 0u64
+    while d < SRAM_DUNGEON_COUNT {
+        let doff = base + 336u64 + d * SRAM_DUNGEON_BYTES
+        if raw[doff + 1u64] > 15u8 {
+            return false
+        }
+        d += 1u64
+    }
+    true
+}
+
+priv fn save_read_slot_into(raw: [u8], base: u64, mut slot: SaveSlot) {
+    slot.occupied = raw[base + 0u64]
+    slot.era = raw[base + 1u64]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        slot.player_name[i] = raw[base + 2u64 + i]
+        i += 1u64
+    }
+    slot.death_count = std.bytes.load_u16_le(raw, base + 10u64)
+    slot.spawn_zone_id = std.bytes.load_u16_le(raw, base + 12u64)
+    slot.spawn_entrance_id = std.bytes.load_u16_le(raw, base + 14u64)
+    slot.day_time = std.bytes.load_u16_le(raw, base + 16u64)
+    slot.is_night = raw[base + 18u64]
+    slot.weather = raw[base + 19u64]
+    slot.play_time_frames = std.bytes.load_u64_le(raw, base + 20u64)
+    slot.saved_pos_x = std.bytes.load_i32_le(raw, base + 28u64)
+    slot.saved_pos_y = std.bytes.load_i32_le(raw, base + 32u64)
+    slot.saved_pos_z = std.bytes.load_i32_le(raw, base + 36u64)
+    slot.saved_yaw = std.bytes.load_u16_le(raw, base + 40u64)
+    slot.quest_completed = raw[base + 42u64]
+    slot.epona_unlocked = raw[base + 43u64]
+    slot.slot_flags = std.bytes.load_u32_le(raw, base + 44u64)
+    slot.hp_sixteenths = std.bytes.load_u16_le(raw, base + 48u64)
+    slot.max_hp_sixteenths = std.bytes.load_u16_le(raw, base + 50u64)
+    slot.heart_pieces_partial = raw[base + 52u64]
+    slot.magic = raw[base + 53u64]
+    slot.max_magic = raw[base + 54u64]
+    slot.giants_knife_durability = raw[base + 55u64]
+    slot.rupees = std.bytes.load_u16_le(raw, base + 56u64)
+    slot.skulltula_tokens = std.bytes.load_u16_le(raw, base + 58u64)
+    slot.big_poe_count = raw[base + 60u64]
+    slot.magic_beans_bought = raw[base + 61u64]
+
+    slot.swords_owned = raw[base + 72u64]
+    slot.shields_owned = raw[base + 73u64]
+    slot.tunics_owned = raw[base + 74u64]
+    slot.boots_owned = raw[base + 75u64]
+    slot.upgrades_packed = std.bytes.load_u16_le(raw, base + 76u64)
+    i = 0u64
+    while i < 4u64 {
+        slot.equipped_gear[i] = raw[base + 78u64 + i]
+        slot.child_buttons[i] = raw[base + 82u64 + i]
+        slot.adult_buttons[i] = raw[base + 86u64 + i]
+        i += 1u64
+    }
+    slot.equipped_mask_id = raw[base + 90u64]
+
+    i = 0u64
+    while i < 24u64 {
+        slot.inventory_slots[i] = raw[base + 104u64 + i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 7u64 {
+        slot.ammo[i] = raw[base + 128u64 + i]
+        i += 1u64
+    }
+
+    slot.spiritual_stones = raw[base + 152u64]
+    slot.medallions = raw[base + 153u64]
+    slot.songs_mask = std.bytes.load_u16_le(raw, base + 154u64)
+    slot.quest_misc = raw[base + 156u64]
+    slot.scarecrow_len = raw[base + 157u64]
+    i = 0u64
+    while i < 8u64 {
+        slot.scarecrow_notes[i] = raw[base + 158u64 + i]
+        i += 1u64
+    }
+
+    slot.farores_wind = FaroresWind {
+        pos_x: std.bytes.load_i32_le(raw, base + 188u64),
+        pos_y: std.bytes.load_i32_le(raw, base + 192u64),
+        pos_z: std.bytes.load_i32_le(raw, base + 196u64),
+        room_id: std.bytes.load_u16_le(raw, base + 186u64),
+        yaw: std.bytes.load_u16_le(raw, base + 200u64),
+        active: raw[base + 184u64],
+        dungeon_id: raw[base + 185u64],
+        pad0: 0u8,
+        pad1: 0u8,
+    }
+
+    i = 0u64
+    while i < 16u64 {
+        slot.skulltula_bits[i] = raw[base + 208u64 + i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 8u64 {
+        slot.heart_piece_bits[i] = raw[base + 224u64 + i]
+        slot.milestone_bits[i] = raw[base + 232u64 + i]
+        i += 1u64
+    }
+    i = 0u64
+    while i < 32u64 {
+        slot.overworld_flags[i] = raw[base + 240u64 + i]
+        slot.story_flags[i] = raw[base + 272u64 + i]
+        i += 1u64
+    }
+
+    let d: u64 = 0u64
+    while d < SRAM_DUNGEON_COUNT && d < slot.dungeons.len() {
+        let doff = base + 336u64 + d * SRAM_DUNGEON_BYTES
+        slot.dungeons[d] = DungeonRec {
+            chests_opened: std.bytes.load_u64_le(raw, doff + 4u64),
+            switches: std.bytes.load_u64_le(raw, doff + 12u64),
+            doors_unlocked: std.bytes.load_u64_le(raw, doff + 20u64),
+            rooms_visited: std.bytes.load_u64_le(raw, doff + 28u64),
+            collectibles: std.bytes.load_u64_le(raw, doff + 36u64),
+            minibosses_cleared: std.bytes.load_u64_le(raw, doff + 44u64),
+            dungeon_items: raw[doff + 0u64],
+            small_keys: raw[doff + 1u64],
+            small_keys_used: raw[doff + 2u64],
+            special_mask: raw[doff + 3u64],
+        }
+        d += 1u64
+    }
+}
+
+// Zero-Alloc Borrow-Clean Deep Slot Copy (disjoint slots / slot_scratch fields)
+pub fn SaveData.copy_slot(mut save: SaveData, src: u64, dst: u64) -> bool {
+    if src >= SRAM_SLOT_COUNT || dst >= SRAM_SLOT_COUNT || src == dst {
+        return false
+    }
+    if save.slots[src].occupied == 0u8 || save.slots[dst].occupied != 0u8 {
+        return false
+    }
+    let scratch = save.slot_scratch.view_of_mut()
+    std.slice.fill(mut scratch, 0u8)
+    save_write_slot(save.slots[src], mut scratch, 0u64)
+    save_read_slot_into(save.slot_scratch.view_of(), 0u64, mut save.slots[dst])
+    true
+}
+
+// Zero-Alloc 4096-Byte Deterministic Export
+pub fn SaveData.serialize_into(save: SaveData, mut out: [u8]) -> u32 {
+    if out.len() < SAVE_RAM_BYTES_U64 {
+        return 0u32
+    }
+    std.slice.fill(mut out[0u64..SAVE_RAM_BYTES_U64], 0u8)
+    out[0u64] = SRAM_MAGIC_0
+    out[1u64] = SRAM_MAGIC_1
+    out[2u64] = SRAM_MAGIC_2
+    out[3u64] = SRAM_MAGIC_3
+    std.bytes.store_u16_le_slice(mut out, 4u64, SRAM_VERSION)
+    std.bytes.store_u16_le_slice(mut out, 6u64, save.options.pack())
+    std.bytes.store_u32_le_slice(mut out, 8u64, save.last_active_slot)
+    std.bytes.store_u32_le_slice(mut out, 12u64, save.save_revision)
+
+    let s: u64 = 0u64
+    while s < SRAM_SLOT_COUNT {
+        save_write_slot(save.slots[s], mut out, SRAM_HEADER_BYTES + s * SRAM_SLOT_BYTES)
+        s += 1u64
+    }
+
+    let crc = std.hash.crc32(out[0u64..SRAM_CRC_OFFSET])
+    std.bytes.store_u32_le_slice(mut out, SRAM_CRC_OFFSET, crc)
+    SAVE_RAM_BYTES
+}
+
+// Strictly Atomic Two-Pass 4096-Byte Deserialize (ZERO mutation on rejection)
+pub fn SaveData.deserialize(mut save: SaveData, raw: [u8]) -> bool {
+    // Pass 1: 100% Read-Only Structural, CRC32 & Field-Bound Verification
+    if raw.len() != SAVE_RAM_BYTES_U64 {
+        return false
+    }
+    if raw[0u64] != SRAM_MAGIC_0
+        || raw[1u64] != SRAM_MAGIC_1
+        || raw[2u64] != SRAM_MAGIC_2
+        || raw[3u64] != SRAM_MAGIC_3 {
+        return false
+    }
+    if std.bytes.load_u16_le(raw, 4u64) != SRAM_VERSION {
+        return false
+    }
+    let opts_raw = std.bytes.load_u16_le(raw, 6u64)
+    if (opts_raw & GLOBAL_OPTIONS_RESERVED_MASK) != 0u16 {
+        return false
+    }
+    let last_slot = std.bytes.load_u32_le(raw, 8u64)
+    if last_slot >= SRAM_SLOT_COUNT.to_u32() && last_slot != NO_ACTIVE_SLOT {
+        return false
+    }
+    if last_slot < SRAM_SLOT_COUNT.to_u32()
+        && raw[SRAM_HEADER_BYTES + last_slot.to_u64() * SRAM_SLOT_BYTES] == 0u8 {
+        return false
+    }
+    let pad_i: u64 = SRAM_HEADER_BYTES + SRAM_SLOT_COUNT * SRAM_SLOT_BYTES
+    while pad_i < SRAM_CRC_OFFSET {
+        if raw[pad_i] != 0u8 {
+            return false
+        }
+        pad_i += 1u64
+    }
+    let stored_crc = std.bytes.load_u32_le(raw, SRAM_CRC_OFFSET)
+    let expected_crc = std.hash.crc32(raw[0u64..SRAM_CRC_OFFSET])
+    if expected_crc != stored_crc {
+        return false
+    }
+    let s: u64 = 0u64
+    while s < SRAM_SLOT_COUNT {
+        if !save_validate_slot_bytes(raw, SRAM_HEADER_BYTES + s * SRAM_SLOT_BYTES) {
+            return false
+        }
+        s += 1u64
+    }
+
+    // Pass 2: Atomic In-Place Commit
+    save.options = GlobalOptions.unpack(opts_raw)
+    save.last_active_slot = last_slot
+    save.save_revision = std.bytes.load_u32_le(raw, 12u64)
+    s = 0u64
+    while s < SRAM_SLOT_COUNT {
+        save_read_slot_into(raw, SRAM_HEADER_BYTES + s * SRAM_SLOT_BYTES, mut save.slots[s])
+        s += 1u64
+    }
+    save.dirty = false
+    true
+}

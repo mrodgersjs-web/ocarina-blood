@@ -1,0 +1,24 @@
+# Seeded defect red-proof for o4-combat-zero-alloc-invariant
+# Defect: Inject Vec.filled(32u64, move 0u8) heap allocation inside combat_step_frame (combat.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o4_zero_alloc_") || { echo "FAIL o4-combat-zero-alloc-invariant check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o4_zero_alloc_hot_loops_combat_boss_ocarina_pause (depth 0, Direct) native
+  fail cases=1: blood trap: heap_budget_exceeded in ocarina_core:ocarina.core.combat_step_frame at ocarina_core/src/combat.blood:987
+backtrace:
+  #0 __blood_rt_trap (0x56382d2e6551)
+  #1 std.rt.buf_alloc_zeroed_buf_aligned (0x56382d3dc2a5)
+  #2 std.rt.buf_alloc_zeroed_buf (0x56382d3c6c7e)
+  #3 ocarina_core_ocarina.core.combat_step_frame (0x56382d3114d9)
+  #4 ocarina_core_ocarina.core.game_step_playing (0x56382d33989e)
+  #5 ocarina_core_ocarina.core.GameState.step_frame (0x56382d322d4e)
+  #6 ocarina_core_ocarina.core.o4_hot_loop_step_render_audio (0x56382d399ba5)
+  #7 ocarina_core_ocarina.core.o4_zero_alloc_hot_loops_combat_boss_oc (0x56382d2f7dbb)
+  #8 entry.report (0x56382d3a065b)
+  #9 main (0x56382d3a09e8)
+  #10 0x7f56156aa1c9
+  #11 0x7f56156aa28a
+  #12 _start (0x56382d2e63a4)
+
+  rerun: blood test ocarina.core.o4_zero_alloc_hot_loops_combat_boss_ocarina_pause --engine native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+FAIL o4-combat-zero-alloc-invariant check_failed

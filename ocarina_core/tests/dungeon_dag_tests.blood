@@ -1,0 +1,1107 @@
+namespace ocarina.core
+
+// ============================================================================
+// MILESTONE O3 — ALL 12 DUNGEONS, MINI-DUNGEONS, TEMPLES, GANON'S CASTLE
+// & FORMAL GLITCHLESS SOLVABILITY DAG TEST SUITE
+// ============================================================================
+
+priv fn o3_enter_slot0(mut g: GameState) {
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_START.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(BTN_A.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.mode is .Playing)
+}
+
+priv fn o3_equip_all_adult_gear(mut g: GameState) {
+    g.save.slots[0u64].era = ERA_ADULT
+    g.save.slots[0u64].max_hp_sixteenths = 160u16
+    g.save.slots[0u64].hp_sixteenths = 160u16
+    g.save.slots[0u64].max_magic = MAGIC_DOUBLE
+    g.save.slots[0u64].magic = MAGIC_DOUBLE
+    g.save.slots[0u64].swords_owned = SWORD_KOKIRI_BIT | SWORD_MASTER_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT | SHIELD_HYLIAN_BIT | SHIELD_MIRROR_BIT
+    g.save.slots[0u64].tunics_owned = TUNIC_KOKIRI_BIT | TUNIC_GORON_BIT | TUNIC_ZORA_BIT
+    g.save.slots[0u64].boots_owned = BOOTS_KOKIRI_BIT | BOOTS_IRON_BIT | BOOTS_HOVER_BIT
+    g.save.slots[0u64].equipped_gear = [2u8, 2u8, 1u8, 1u8]
+    g.save.slots[0u64].songs_mask = 0x1FFFu16
+    g.save.slots[0u64].quest_misc = QUEST_GERUDO_CARD | QUEST_STONE_OF_AGONY
+    g.save.slots[0u64].inventory_slots[0u64] = ITEM_DEKU_STICK
+    g.save.slots[0u64].inventory_slots[2u64] = ITEM_BOMB
+    g.save.slots[0u64].inventory_slots[3u64] = ITEM_FAIRY_BOW
+    g.save.slots[0u64].inventory_slots[4u64] = ITEM_FIRE_ARROW
+    g.save.slots[0u64].inventory_slots[5u64] = ITEM_DINS_FIRE
+    g.save.slots[0u64].inventory_slots[6u64] = ITEM_SLINGSHOT
+    g.save.slots[0u64].inventory_slots[7u64] = ITEM_OCARINA_OF_TIME
+    g.save.slots[0u64].inventory_slots[8u64] = ITEM_BOMBCHU
+    g.save.slots[0u64].inventory_slots[9u64] = ITEM_LONGSHOT
+    g.save.slots[0u64].inventory_slots[11u64] = ITEM_FARORES_WIND
+    g.save.slots[0u64].inventory_slots[12u64] = ITEM_BOOMERANG
+    g.save.slots[0u64].inventory_slots[13u64] = ITEM_LENS_OF_TRUTH
+    g.save.slots[0u64].inventory_slots[15u64] = ITEM_MEGATON_HAMMER
+    g.save.slots[0u64].inventory_slots[16u64] = ITEM_LIGHT_ARROW
+    g.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_EMPTY
+    g.save.slots[0u64].ammo = [10u8, 20u8, 30u8, 30u8, 10u8, 10u8, 10u8]
+}
+
+priv fn o3_find_door_to(g: GameState, dst_room: u8) -> u64 {
+    let i: u64 = 0u64
+    while i < g.dungeon_doors.len() {
+        if g.dungeon_doors[i].active && g.dungeon_doors[i].dst_room == dst_room {
+            return i
+        }
+        i += 1u64
+    }
+    0xFFFFu64
+}
+
+priv fn o3_find_door_by_bit(g: GameState, door_bit: u8) -> u64 {
+    let i: u64 = 0u64
+    while i < g.dungeon_doors.len() {
+        if g.dungeon_doors[i].active && g.dungeon_doors[i].door_kind == DOOR_SMALL_KEY && g.dungeon_doors[i].door_bit == door_bit {
+            return i
+        }
+        i += 1u64
+    }
+    0xFFFFu64
+}
+
+priv fn o3_find_chest_by_reward(g: GameState, reward_kind: u8, reward_param: u8) -> u64 {
+    let i: u64 = 0u64
+    while i < g.dungeon_chests.len() {
+        let c = g.dungeon_chests[i]
+        if c.reward_kind == reward_kind && (reward_param == 0xFFu8 || c.reward_param == reward_param) {
+            return i
+        }
+        i += 1u64
+    }
+    0xFFFFu64
+}
+
+priv fn o3_find_switch_by_kind_param(g: GameState, kind: u8, param: u8) -> u64 {
+    let i: u64 = 0u64
+    while i < g.dungeon_switches.len() {
+        let s = g.dungeon_switches[i]
+        if s.active && s.switch_kind == kind && (param == 0xFFu8 || s.param == param) {
+            return i
+        }
+        i += 1u64
+    }
+    0xFFFFu64
+}
+
+// ============================================================================
+// 1. ALL 12 DUNGEONS & ALL 108 ROOMS: GEOMETRY BUDGETS, POOLS, SPAWNS & EXITS
+// ============================================================================
+
+test "o3_state_all_12_dungeons_108_rooms_tri_budget_pools_and_parent_exits" {
+    let g = GameState.new(3001u32)
+    o3_enter_slot0(mut g)
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+
+    let total_rooms_checked: u64 = 0u64
+    let d: u8 = 0u8
+    while d < 12u8 {
+        let meta = DUNGEON_META[d.to_u64()]
+        assert(meta.zone_id == ZONE_DEKU_TREE + d.to_u16())
+        assert(world_transition_zone(mut g, meta.zone_id, 0u8))
+        assert(g.zone_id == meta.zone_id)
+        assert(g.dungeon.active_dungeon_idx == d)
+        assert(g.dungeon.room_id == 0u8)
+
+        // Room 0 invariants (preserves O2 <= 200 tri & single parent portal contract!)
+        assert(g.raster.zone_tris.len() > 0u64 && g.raster.zone_tris.len() <= 200u64)
+        assert(g.portals.len() == 1u64)
+        assert(g.portals[0u64].dst_zone == meta.parent_zone)
+        assert(g.portals[0u64].dst_entrance == meta.parent_entrance)
+
+        // Verify EVERY room in dungeon d
+        let r: u8 = 0u8
+        while r < meta.room_count {
+            dungeon_load_room(mut g, d, r)
+            assert(g.dungeon.room_id == r)
+            assert(g.raster.zone_tris.len() > 0u64 && g.raster.zone_tris.len() <= 1100u64)
+            assert(g.raster.zone_verts.len() <= MAX_ZONE_VERTS)
+            assert(g.dungeon_doors.len() <= MAX_DUNGEON_DOORS)
+            assert(g.dungeon_chests.len() <= MAX_DUNGEON_CHESTS)
+            assert(g.dungeon_switches.len() <= MAX_DUNGEON_SWITCHES)
+            assert(g.colliders.len() <= MAX_COLLIDERS)
+            assert(g.targets.len() <= MAX_TARGETS)
+            assert(g.world_objs.len() <= MAX_WORLD_OBJS)
+            assert(g.slabs.len() > 0u64 && g.slabs.len() <= MAX_SLABS)
+
+            // Verify spawn strictly inside room bounds with valid walkable slab
+            let .Some(rsp) = dungeon_find_room_spec(d, r) else {
+                assert(false)
+                return
+            }
+            let sx = rsp.spawn_x_dm.to_f32() * 0.1f32
+            let sz = rsp.spawn_z_dm.to_f32() * 0.1f32
+            assert(sx > g.world.min_x && sx < g.world.max_x)
+            assert(sz > g.world.min_z && sz < g.world.max_z)
+            let (_, _, _, found_slab) = query_slab_ground(sx, sz, 0.5f32, g.slabs.view_of())
+            assert(found_slab)
+
+            // Render room 0 and boss/goal room verifying valid 320x240 RGBA output
+            if r == 0u8 || r == meta.goal_room {
+                g.player.pos = Vec3.new(sx, 0.0f32, sz)
+                let written = g.render_rgba(mut fb.view_of_mut())
+                assert(written == FB_BYTES)
+                assert(fb[3u64] == 0xFFu8)
+            }
+
+            total_rooms_checked += 1u64
+            r += 1u8
+        }
+
+        // Verify exact parent Overworld return from Room 0
+        dungeon_load_room(mut g, d, 0u8)
+        let ret = g.portals[0u64]
+        assert(world_transition_zone(mut g, ret.dst_zone.to_u16(), ret.dst_entrance))
+        assert(g.zone_id == meta.parent_zone.to_u16())
+
+        // Verify .rodata Small Key counts match exact N64 DungeonMeta specification
+        let key_sources: u8 = 0u8
+        let ci: u64 = 0u64
+        while ci < DUNGEON_CHESTS.len() {
+            if DUNGEON_CHESTS[ci].dungeon_idx == d && DUNGEON_CHESTS[ci].reward_kind == DREWARD_SMALL_KEY {
+                key_sources += 1u8
+            }
+            ci += 1u64
+        }
+        let si: u64 = 0u64
+        while si < DUNGEON_SWITCHES.len() {
+            if DUNGEON_SWITCHES[si].dungeon_idx == d && DUNGEON_SWITCHES[si].switch_kind == DSW_GORON_CAGE && DUNGEON_SWITCHES[si].param < 8u8 {
+                key_sources += 1u8
+            }
+            si += 1u64
+        }
+        assert(key_sources == meta.total_small_keys)
+
+        d += 1u8
+    }
+    assert(total_rooms_checked == 108u64)
+}
+
+// ============================================================================
+// 2. CHILD DUNGEONS 1–3 (DEKU TREE, DODONGO'S CAVERN, JABU-JABU'S BELLY)
+// ============================================================================
+
+test "o3_trans_child_dungeons_1_to_3_full_playthrough" {
+    let g = GameState.new(3002u32)
+    o3_enter_slot0(mut g)
+    g.save.slots[0u64].swords_owned = SWORD_KOKIRI_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_DEKU_BIT
+    g.save.slots[0u64].inventory_slots[0u64] = ITEM_DEKU_STICK
+
+    // --- 1. Great Deku Tree (0 keys, Slingshot, web drops, 2-3-1 Scrubs, Gohma -> Emerald) ---
+    assert(world_transition_zone(mut g, ZONE_DEKU_TREE, 0u8))
+    // Central web drop to R4 initially blocked!
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    // R0 -> R1 (Map) -> R2 (Slingshot) -> R1 -> R3 (Compass + break 1F central web!)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_MAP, 0xFFu8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_SLINGSHOT)))
+    assert(g.save.slots[0u64].inventory_slots[6u64] == ITEM_SLINGSHOT)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_COMPASS, 0xFFu8)))
+    // Verify telemetry[12] packs Map(b9) + Compass(b10) with 0 small keys & 0 BossKey!
+    let tel = Vec.filled(20u64, move 0u32)
+    assert(g.read_telemetry(mut tel.view_of_mut()) == 20u32)
+    assert(tel[12u64] == ((1u32 << 9u32) | (1u32 << 10u32)))
+    // Break 1F web from 3F -> drop to R4 B1 -> burn door web -> R5 -> lower water + burn floor web -> R6!
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_FLOOR, DEKU_SPEC_WEB_1F)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_TORCH_WEB, DEKU_SPEC_WEB_B1)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_FLOOR, DEKU_SPEC_WATER_B1)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_TORCH_WEB, DEKU_SPEC_WEB_FLOOR)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    // Gohma refuses until 2-3-1 Deku Scrub Brothers solved! Wrong order (1 first) resets!
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_GOHMA)))
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SCRUB_ORDER, 1u8)))
+    assert(g.dungeon.scrub_seq_step == 0u8)
+    // Exact 2 -> 3 -> 1 order unlocks Queen Gohma!
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SCRUB_ORDER, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SCRUB_ORDER, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SCRUB_ORDER, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_GOHMA)))
+    assert((g.save.slots[0u64].spiritual_stones & STONE_EMERALD) != 0u8)
+    assert(g.save.slots[0u64].max_hp_sixteenths == 64u16)
+    // Blue Warp exits directly to Kokiri Forest!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(g.zone_id == ZONE_KOKIRI_FOREST)
+
+    // --- 2. Dodongo's Cavern (0 keys, Bomb Bag, Giant Skull 2 bomb eyes, King Dodongo -> Ruby) ---
+    assert(world_transition_zone(mut g, ZONE_DODONGOS_CAVERN, 0u8))
+    // Skull jaw initially shut!
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_MAP, 0xFFu8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, DODONGO_SPEC_STAIRS)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_LIZALFOS_2)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_BOMB_BAG)))
+    assert(g.save.slots[0u64].inventory_slots[2u64] == ITEM_BOMB)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    // Bomb BOTH Giant Skull eyes! Only Left Eye is insufficient!
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, DODONGO_SPEC_EYE_L)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    // Bomb Right Eye -> Skull Jaw opens!
+    assert(dungeon_transition_room(mut g, 5u8, 0.0f32, 0.0f32))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, DODONGO_SPEC_EYE_R)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, DODONGO_SPEC_BOSS_FLOOR)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_KING_DODONGO)))
+    assert((g.save.slots[0u64].spiritual_stones & STONE_RUBY) != 0u8)
+
+    // --- 3. Jabu-Jabu's Belly (0 keys, Ruto carry & weight switch, Boomerang, 3 tentacles, Barinade -> Sapphire) ---
+    assert(world_transition_zone(mut g, ZONE_JABU_JABUS_BELLY, 0u8))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    // Weight switch fails without carrying Ruto; test Ruto pit respawn zero-softlock!
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_WEIGHT, JABU_SPEC_RUTO_SWITCH)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_RUTO_NPC, JABU_SPEC_RUTO_MET)))
+    assert(g.dungeon.ruto_carried)
+    dungeon_respawn_ruto(mut g)
+    assert(!g.dungeon.ruto_carried && g.dungeon.ruto_checkpoint_room == 2u8)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_RUTO_NPC, JABU_SPEC_RUTO_MET)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_WEIGHT, JABU_SPEC_RUTO_SWITCH)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    // Boomerang + all 3 Parasitic Tentacles (Red, Blue, Green) -> Big Octo -> Curved Uvula -> Barinade!
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_BOOMERANG)))
+    assert(g.save.slots[0u64].inventory_slots[12u64] == ITEM_BOOMERANG)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, JABU_SPEC_TENT_RED)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_MAP, 0xFFu8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, JABU_SPEC_TENT_BLUE)))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, JABU_SPEC_TENT_GREEN)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_BIG_OCTO)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_BARINADE)))
+    assert((g.save.slots[0u64].spiritual_stones & STONE_SAPPHIRE) != 0u8)
+}
+
+// ============================================================================
+// 3. MINI-DUNGEONS (ICE CAVERN, BOTTOM OF THE WELL 0-KEY, GTG 9-KEY / 7-MIN)
+// ============================================================================
+
+test "o3_trans_mini_dungeons_ice_well_and_gtg" {
+    let g = GameState.new(3003u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    g.save.slots[0u64].boots_owned = BOOTS_KOKIRI_BIT
+    g.save.slots[0u64].songs_mask = SONG_BIT_LULLABY
+    g.save.slots[0u64].inventory_slots[13u64] = ITEM_EMPTY
+    g.save.slots[0u64].inventory_slots[10u64] = ITEM_EMPTY
+
+    // --- 1. Ice Cavern (Blue Fire -> Red Ice -> Ice Block -> White Wolfos -> Iron Boots + Serenade!) ---
+    assert(world_transition_zone(mut g, ZONE_ICE_CAVERN, 0u8))
+    let (_, _, sf_ice, _) = query_slab_ground(0.0f32, 0.0f32, 0.5f32, g.slabs.view_of())
+    assert((sf_ice & SURF_SLIPPERY_ICE) != 0u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SILVER_RUPEES, ICE_SPEC_RUPEES_1)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    // Red Ice refuses without bottled Blue Fire; bottling Blue Fire melts Red Ice!
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BLUE_FIRE, ICE_SPEC_RED_ICE)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BLUE_FIRE, 0u8)))
+    assert(g.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_BLUE_FIRE)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BLUE_FIRE, ICE_SPEC_RED_ICE)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SILVER_RUPEES, ICE_SPEC_BLOCK_PUZZLE)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_WHITE_WOLFOS)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_IRON_BOOTS)))
+    assert((g.save.slots[0u64].boots_owned & BOOTS_IRON_BIT) != 0u8)
+    assert((g.save.slots[0u64].songs_mask & SONG_BIT_SERENADE) != 0u16)
+
+    // --- 2. Bottom of the Well (0 Small Keys REQUIRED -> Lens of Truth; 3 optional keys!) ---
+    g.save.slots[0u64].era = ERA_CHILD
+    assert(world_transition_zone(mut g, ZONE_BOTTOM_OF_THE_WELL, 0u8))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    // Play Zelda's Lullaby on North Triforce crest -> drains water trench with 0 keys!
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(g.save.slots[0u64].dungeons[4u64].small_keys == 0u8)
+    assert(g.save.slots[0u64].dungeons[4u64].small_keys_used == 0u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_DEAD_HAND_WELL)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_LENS_OF_TRUTH)))
+    assert(g.save.slots[0u64].inventory_slots[13u64] == ITEM_LENS_OF_TRUTH)
+    assert(g.save.slots[0u64].dungeons[4u64].small_keys_used == 0u8)
+    // Verify all 3 optional Small Keys open all 3 optional doors cleanly!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SILVER_RUPEES, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)))
+    assert(g.save.slots[0u64].dungeons[4u64].small_keys == 3u8)
+
+    // --- 3. Gerudo's Training Ground (9 Keys total; even taking 2 wrong-branch doors still reaches Ice Arrows!) ---
+    g.save.slots[0u64].era = ERA_ADULT
+    assert(world_transition_zone(mut g, ZONE_GERUDOS_TRAINING_GROUND, 0u8))
+    // Collect ALL 9 Small Keys across R1..R4 behind 0 locked doors!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 3u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 5u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 6u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 7u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 8u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(g.save.slots[0u64].dungeons[10u64].small_keys == 9u8)
+    // Open D0 -> R5, deliberately spend 2 keys on wrong branch (D7 -> R12, D8 -> R13) -> return to R5 with 6 keys left!
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 7u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 8u8)))
+    assert(g.dungeon.room_id == 13u8)
+    assert(g.save.slots[0u64].dungeons[10u64].small_keys == 6u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 12u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    // Still have exact 6 keys to open D1..D6 -> R11 Ice Arrows!
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 5u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 6u8)))
+    assert(g.dungeon.room_id == 11u8)
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_ICE_ARROWS)))
+    assert(g.save.slots[0u64].inventory_slots[10u64] == ITEM_ICE_ARROW)
+    assert(g.save.slots[0u64].dungeons[10u64].small_keys == 0u8)
+    assert(g.save.slots[0u64].dungeons[10u64].small_keys_used == 9u8)
+}
+
+// ============================================================================
+// 4. ADULT TEMPLES 1 & 2 (FOREST 5K TWIST/BLOCKS/POES + FIRE 8K 9 GORONS)
+// ============================================================================
+
+test "o3_trans_forest_and_fire_temples_exact_keys_puzzles_and_no_fall_dmg" {
+    let g = GameState.new(3004u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    g.save.slots[0u64].inventory_slots[3u64] = ITEM_EMPTY
+    g.save.slots[0u64].inventory_slots[15u64] = ITEM_EMPTY
+
+    // --- Forest Temple (5 keys, persistent push-block maze & twisted corridors, 4 Poe Sisters) ---
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    // Meg refuses until Joelle + Beth + Amy are cleared!
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_POE_MEG)))
+    // Collect K1 (R2) and K2 (R3 well)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_STALFOS_1)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_MAP, 0xFFu8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_FLOOR, FOREST_SPEC_WELL_DRAINED)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_COMPASS, 0xFFu8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(g.save.slots[0u64].dungeons[5u64].small_keys == 3u8)
+
+    // Unlock D0 -> R4 Persistent 3D Push-Block Maze! Push block 0 to rail_max -> persists across exit!
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(g.push_blocks.len() == 2u64)
+    g.push_blocks[0u64].cur_offset = g.push_blocks[0u64].rail_max
+    g.push_blocks[0u64].pos.x = g.push_blocks[0u64].rail_max
+    dungeon_step_frame(mut g)
+    assert(g.push_blocks[0u64].solved)
+    assert((g.save.slots[0u64].dungeons[5u64].special_mask & FOREST_SPEC_BLOCK_MAZE) != 0u8)
+    // Leave R4 to R1 and return -> verify block 0 STAYED solved!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(g.push_blocks[0u64].solved)
+
+    // Unlock D1 -> R5 (Joelle + West Twisted Corridor) -> D2 -> R6 (Stalfos Pair -> Fairy Bow!)
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_POE_JOELLE)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_STALFOS_2)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_FAIRY_BOW)))
+    assert(g.save.slots[0u64].inventory_slots[3u64] == ITEM_FAIRY_BOW)
+
+    // Return to R5 -> Untwist Corridor #1 w/ Bow -> Boss Key chest appears & twisted state persists!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_TWIST_EYE, FOREST_SPEC_TWIST_W)))
+    assert((g.dungeon.twisted_mask & FOREST_SPEC_TWIST_W) != 0u8)
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOSS_KEY, 0xFFu8)))
+    // Go R6 -> R7 (East Twisted Corridor + Beth + Key #4) -> D3 -> R8 (Amy + Key #5) -> D4 -> R5!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_TWIST_EYE, FOREST_SPEC_TWIST_E)))
+    assert((g.dungeon.twisted_mask & (FOREST_SPEC_TWIST_W | FOREST_SPEC_TWIST_E)) == (FOREST_SPEC_TWIST_W | FOREST_SPEC_TWIST_E))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_POE_BETH)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 3u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_POE_AMY)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 4u8)))
+    assert(g.save.slots[0u64].dungeons[5u64].small_keys_used == 5u8)
+    // Back in R1: Meg spawns now! Defeat Meg -> Boss Key Door -> R9 Phantom Ganon -> Forest Medallion!
+    assert(dungeon_transition_room(mut g, 1u8, 0.0f32, 0.0f32))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_POE_MEG)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 9u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_PHANTOM_GANON)))
+    assert((g.save.slots[0u64].medallions & MED_FOREST) != 0u8)
+
+    // --- Fire Temple (9 Caged Gorons [8 keys + Boss Key], Megaton Hammer, No-Fall-Dmg Central Pillar Drop) ---
+    assert(world_transition_zone(mut g, ZONE_FIRE_TEMPLE, 0u8))
+    // Goron 0 -> Key #1 (verify re-triggering Goron 0 does NOT double-award!)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 0u8)))
+    assert(!dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 0u8)))
+    assert(g.save.slots[0u64].dungeons[6u64].small_keys == 1u8)
+    // R1: Gorons 1 & 2 -> Keys #2, #3
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 2u8)))
+    assert(g.save.slots[0u64].dungeons[6u64].small_keys == 3u8)
+    // D0 -> R2 (Gorons 3 & 4), D1 -> R3 (Goron 5), D2 -> R4 (Flare Dancer 1), D3 -> R5 (Goron 6), D4 -> R6 (Megaton Hammer!)
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 5u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_FLARE_DANCER_1)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 6u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_MEGATON_HAMMER)))
+    assert(g.save.slots[0u64].inventory_slots[15u64] == ITEM_MEGATON_HAMMER)
+    // Hammer central stone pillar + verify NO-FALL-DAMAGE drop inside R6!
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_HAMMER_PILLAR, FIRE_SPEC_PILLAR_DROPPED)))
+    assert(g.dungeon.no_fall_damage_room)
+    let hp_before_drop = g.save.slots[0u64].hp_sixteenths
+    g.save.slots[0u64].equipped_gear[2u64] = 2u8 // Goron Tunic so heat doesn't tick
+    g.player.pos = Vec3.new(0.0f32, 0.2f32, 0.0f32)
+    g.player.vel = Vec3.new(0.0f32, -8.0f32, 0.0f32)
+    g.player.grounded = false
+    g.motion.loco = .Airborne
+    g.motion.fall_start_y = 12.0f32
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.save.slots[0u64].hp_sixteenths == hp_before_drop)
+    // Drop to R7 (Goron 7 = Key #8) -> R0 -> D7 (Hammer Totem) -> R8 (Flare Dancer 2 + Goron 8 = Boss Key!) -> Volvagia!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 7u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 7u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_FLARE_DANCER_2)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_GORON_CAGE, 8u8)))
+    assert((g.save.slots[0u64].dungeons[6u64].dungeon_items & DUNGEON_ITEM_BOSS_KEY) != 0u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 9u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_VOLVAGIA)))
+    assert((g.save.slots[0u64].medallions & MED_FIRE) != 0u8)
+}
+
+// ============================================================================
+// 5. WATER TEMPLE (6 AUTHENTIC N64 KEYS, 3 WATER LEVELS, HIDDEN CENTRAL PILLAR KEY)
+// ============================================================================
+
+test "o3_trans_water_temple_6_keys_3_levels_and_hidden_central_pillar_key" {
+    let g = GameState.new(3005u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    g.save.slots[0u64].inventory_slots[9u64] = ITEM_HOOKSHOT
+
+    assert(world_transition_zone(mut g, ZONE_WATER_TEMPLE, 0u8))
+    // Fresh Water Temple starts at authentic High (2) water level (surface_y = 5.5m)!
+    assert(g.dungeon.water_level == WATER_LEVEL_HIGH)
+    assert(g.waters.len() == 1u64 && g.waters[0u64].surface_y > 5.0f32)
+    // Low-water doors (R2, R4) blocked at High water!
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+
+    // Enter R1 (3F East Ruto Shaft) -> Play Zelda's Lullaby -> LOW (0) water (-2.2m)!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(g.dungeon.water_level == WATER_LEVEL_LOW)
+    assert(g.waters[0u64].surface_y < -2.0f32)
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_MAP, 0xFFu8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // Low water unlocks R2 (Cracked Wall Key #2) and R4 (Dragon Statue Hookshot Gate Key #4)!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, WATER_SPEC_CRACKED_WALL)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_COMPASS, 0xFFu8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_EYE, WATER_SPEC_DRAGON_GATE)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 3u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(g.save.slots[0u64].dungeons[7u64].small_keys == 3u8)
+
+    // Unlock D0 -> R3 Central Pillar at Low water! Hidden Floating-Block Key MUST be hidden at Low!
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    let hidden_k = o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)
+    assert(hidden_k != 0xFFFFu64)
+    assert(!g.dungeon_chests[hidden_k].visible)
+    assert(!dungeon_open_chest(mut g, hidden_k))
+    // Play Zelda's Lullaby inside Central Pillar -> MID (1) water (2.0m) -> floating block lifts -> Hidden Key #3 COLLECTABLE!
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(g.dungeon.water_level == WATER_LEVEL_MID)
+    assert(g.waters[0u64].surface_y > 1.8f32 && g.waters[0u64].surface_y < 2.2f32)
+    assert(g.dungeon_chests[hidden_k].visible)
+    assert(dungeon_open_chest(mut g, hidden_k))
+    assert(g.save.slots[0u64].dungeons[7u64].small_keys == 3u8)
+
+    // Return to R0 at Mid -> Unlock D1 (2F West Lift R5) -> Play Zelda's Lullaby -> HIGH (2) water (5.5m)!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(g.dungeon.water_level == WATER_LEVEL_HIGH)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // Unlock D2 -> R6 Dark Link -> Longshot -> Song of Time -> R7 Underground Whirlpool River Key #5 -> D5 -> R8 Boss Key + Key #6!
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_DARK_LINK)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_LONGSHOT)))
+    assert(g.save.slots[0u64].inventory_slots[9u64] == ITEM_LONGSHOT)
+    assert(dungeon_on_song_played(mut g, SONG_BIT_TIME))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 5u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 5u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOSS_KEY, 0xFFu8)))
+    // Return to R0 at High water -> Boss Key Door -> R9 Morpha -> Water Medallion + Lake Hylia refilled!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 9u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_MORPHA)))
+    assert((g.save.slots[0u64].medallions & MED_WATER) != 0u8)
+    assert((g.save.slots[0u64].story_flags[3u64] & ST3_LAKE_HYLIA_REFILLED) != 0u8)
+}
+
+// ============================================================================
+// 6. SHADOW TEMPLE (5K, LENS, WIND FAN, GHOST FERRY) & DUAL-ERA SPIRIT TEMPLE
+// ============================================================================
+
+test "o3_trans_shadow_and_dual_era_spirit_temples" {
+    let g = GameState.new(3006u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    g.save.slots[0u64].boots_owned = BOOTS_KOKIRI_BIT | BOOTS_IRON_BIT
+    g.save.slots[0u64].shields_owned = SHIELD_HYLIAN_BIT
+    g.save.slots[0u64].upgrades_packed = 0u16
+
+    // --- Shadow Temple (5 keys, Din's Fire entry, Lens false floor, Wind Fan, Ghost Ferry, Hover Boots) ---
+    assert(world_transition_zone(mut g, ZONE_SHADOW_TEMPLE, 0u8))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_TORCH_WEB, SHADOW_SPEC_DINS_ENTRY)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_FLOOR, SHADOW_SPEC_SPINNER)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_DEAD_HAND_SHADOW)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_HOVER_BOOTS)))
+    assert((g.save.slots[0u64].boots_owned & BOOTS_HOVER_BIT) != 0u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, SHADOW_SPEC_SKULL)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    // R4 Wind Fan + Lens Hidden Floor: Lens toggle changes rendered triangle count; Iron Boots resist Wind Fan!
+    g.player.lens_active = false
+    dungeon_step_frame(mut g)
+    let tris_no_lens = g.raster.zone_tris.len()
+    g.player.lens_active = true
+    dungeon_step_frame(mut g)
+    assert(g.raster.zone_tris.len() > tris_no_lens)
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, 0.0f32)
+    g.save.slots[0u64].equipped_gear[3u64] = 1u8 // Kokiri Boots -> wind pushes +Z
+    dungeon_step_frame(mut g)
+    assert(g.player.pos.z > 0.01f32)
+    let z_before_iron = g.player.pos.z
+    g.save.slots[0u64].equipped_gear[3u64] = 2u8 // Iron Boots -> resists wind!
+    dungeon_step_frame(mut g)
+    assert(g.player.pos.z == z_before_iron)
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 3u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    // R5 Ghost Ferry Boat summoned by Zelda's Lullaby -> D3 -> R6 Boss Key + Key #5 -> D4 -> R7 Bridge -> Bongo Bongo!
+    assert(!dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOSS_KEY, 0xFFu8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOMB_WALL, SHADOW_SPEC_BRIDGE)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 8u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_BONGO_BONGO)))
+    assert((g.save.slots[0u64].medallions & MED_SHADOW) != 0u8)
+
+    // --- Spirit Temple (Dual-Era Child West -> Silver Gauntlets + Adult East -> Mirror Shield -> Goddess Face -> Twinrova) ---
+    // Adult blocked from Child West crawlspace AND blocked from Adult East without Silver Gauntlets!
+    assert(world_transition_zone(mut g, ZONE_SPIRIT_TEMPLE, 0u8))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    // Switch to Child Link -> enter Child West Wing (R1 -> R2 -> R3 Iron Knuckle #1 -> Silver Gauntlets!)
+    g.save.slots[0u64].era = ERA_CHILD
+    dungeon_load_room(mut g, 9u8, 0u8)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MIRROR_SUN, SPIRIT_SPEC_CHILD_SUN)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_IRON_KNUCKLE_1)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_SILVER_GAUNTLETS)))
+    assert(((g.save.slots[0u64].upgrades_packed >> 4u16) & 3u16) == 2u16)
+    // Switch back to Adult Link -> Silver Gauntlets unlocks East Wing (R4 -> R5 -> R6 Mirror Shield -> R7 Goddess Face Melt!)
+    g.save.slots[0u64].era = ERA_ADULT
+    assert(world_transition_zone(mut g, ZONE_SPIRIT_TEMPLE, 0u8))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 2u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MIRROR_SUN, SPIRIT_SPEC_COBRA_MIRROR)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 3u8)))
+    // Goddess Face Boss Grate initially sealed!
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 8u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 3u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_IRON_KNUCKLE_2)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_MIRROR_SHIELD)))
+    assert((g.save.slots[0u64].shields_owned & SHIELD_MIRROR_BIT) != 0u8)
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 4u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOSS_KEY, 0xFFu8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MIRROR_SUN, SPIRIT_SPEC_FACE_MELTED)))
+    // Return to R5 -> Goddess Face melted -> R8 Nabooru -> R9 Twinrova -> Spirit Medallion!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 8u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_MINIBOSS_ARENA, MBOSS_IRON_KNUCKLE_3)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 9u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_TWINROVA)))
+    assert((g.save.slots[0u64].medallions & MED_SPIRIT) != 0u8)
+}
+
+// ============================================================================
+// 7. GANON'S CASTLE (6 SAGE BARRIERS, GOLDEN GAUNTLETS, TOWER, 3:00 COLLAPSE)
+// ============================================================================
+
+test "o3_trans_ganons_castle_6_barriers_tower_safe_escape_and_timeout_gameover" {
+    let g = GameState.new(3007u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    g.save.slots[0u64].upgrades_packed = 2u16 << 4u16 // Silver Gauntlets only initially
+
+    assert(world_transition_zone(mut g, ZONE_GANONS_CASTLE, 0u8))
+    // Tower sealed (0/6 barriers) AND Light Trial sealed until Golden Gauntlets obtained in Shadow Trial!
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+
+    // 1. Forest Trial + anti-softlock Arrow/Magic refill pot test
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 1u8)))
+    g.save.slots[0u64].ammo[3u64] = 0u8
+    g.save.slots[0u64].magic = 0u8
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_REFILL_POT, 0u8)))
+    assert(g.save.slots[0u64].ammo[3u64] == 30u8 && g.save.slots[0u64].magic == MAGIC_DOUBLE)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // 2. Water Trial
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 2u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // 3. Shadow Trial -> Golden Gauntlets!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 3u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_DUNGEON_ITEM, DITEM_GOLDEN_GAUNTLETS)))
+    assert(((g.save.slots[0u64].upgrades_packed >> 4u16) & 3u16) == 3u16)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 2u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // 4. Fire Trial
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 4u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 3u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // 5. Light Trial (Golden Gauntlets unlocks entry; 2 Light Keys + Zelda's Lullaby chest -> Orb!)
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 5u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 0u8)))
+    assert(dungeon_on_song_played(mut g, SONG_BIT_LULLABY))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 1u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_by_bit(g, 1u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 4u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+
+    // At 5/6 barriers dispelled, Rainbow Barrier MUST STILL BE SEALED!
+    assert(g.dungeon.sage_barriers_mask == 0x1Fu8)
+    assert(!dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+
+    // 6. Spirit Trial -> 6/6 Barriers dispelled -> Rainbow Barrier opens Ganon's Tower!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 6u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOMBCHU, 10u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_SAGE_ORB, 5u8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 0u8)))
+    assert(g.dungeon.sage_barriers_mask == GANON_BARRIERS_ALL)
+
+    // Tower Ascent (R7 Boss Key) -> Organ Chamber (R8 Ganondorf) -> 3:00 (10,800f) Collapse Escape (R9)!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 7u8)))
+    assert(dungeon_open_chest(mut g, o3_find_chest_by_reward(g, DREWARD_BOSS_KEY, 0xFFu8)))
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 8u8)))
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_GANONDORF)))
+    assert(g.dungeon.room_id == 9u8)
+    assert(g.collapse_timer_frames == COLLAPSE_TIMER_FRAMES)
+    assert(g.dungeon.in_collapse_escape)
+
+    // Tick 120 frames (2.0 seconds) -> timer decrements cleanly; render HUD verifies collapse banner draws!
+    let f: u32 = 0u32
+    while f < 120u32 {
+        let _ = g.step_frame(0u32, 0i32, 0i32)
+        f += 1u32
+    }
+    assert(g.collapse_timer_frames == COLLAPSE_TIMER_FRAMES - 120u32)
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g.render_rgba(mut fb.view_of_mut()) == FB_BYTES)
+
+    // Safe Escape via DOOR_COLLAPSE_EXIT -> clears timer to 0, enters Ganon Ruins (R10) -> Ganon -> VictoryCredits!
+    assert(dungeon_try_door(mut g, o3_find_door_to(g, 10u8)))
+    assert(g.collapse_timer_frames == 0u32)
+    assert(!g.dungeon.in_collapse_escape && g.dungeon.collapse_escaped)
+    assert(g.dungeon.room_id == 10u8)
+    assert(dungeon_trigger_switch(mut g, o3_find_switch_by_kind_param(g, DSW_BOSS_ARENA, BOSS_GANON)))
+    assert(g.mode is .VictoryCredits)
+
+    // Branch B: Collapse Timer Expiry -> Immediate Game Over (bypasses Bottled Fairy!)
+    let g2 = GameState.new(3008u32)
+    o3_enter_slot0(mut g2)
+    o3_equip_all_adult_gear(mut g2)
+    g2.save.slots[0u64].inventory_slots[18u64] = ITEM_BOTTLE_FAIRY
+    assert(world_transition_zone(mut g2, ZONE_GANONS_CASTLE, 0u8))
+    dungeon_load_room(mut g2, 11u8, 9u8)
+    dungeon_start_collapse_escape(mut g2)
+    g2.collapse_timer_frames = 3u32
+    let d0 = g2.save.slots[0u64].death_count
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g2.mode is .Playing && g2.collapse_timer_frames == 1u32)
+    let _ = g2.step_frame(0u32, 0i32, 0i32)
+    assert(g2.mode is .GameOver)
+    assert(g2.collapse_timer_frames == 0u32)
+    assert(g2.save.slots[0u64].death_count == d0 + 1u16)
+    assert(g2.save.slots[0u64].inventory_slots[18u64] == ITEM_BOTTLE_FAIRY)
+}
+
+// ============================================================================
+// 8. PERSISTENCE: MULTI-ROOM STATE, FARORE'S WIND & 4096-BYTE "OOTB" SRAM ROUND-TRIP
+// ============================================================================
+
+test "o3_inv_persistence_sram_roundtrip_and_farores_wind" {
+    let g1 = GameState.new(3009u32)
+    o3_enter_slot0(mut g1)
+    o3_equip_all_adult_gear(mut g1)
+
+    // Farore's Wind MUST fail outside dungeons!
+    assert(!dungeon_use_farores_wind(mut g1, FW_ACTION_SET))
+
+    // Mutate Forest Temple twisted corridors + push block + keys + Map/Compass/BossKey
+    assert(world_transition_zone(mut g1, ZONE_FOREST_TEMPLE, 0u8))
+    g1.save.slots[0u64].dungeons[5u64].special_mask = FOREST_SPEC_TWIST_W | FOREST_SPEC_BLOCK_MAZE
+    g1.save.slots[0u64].dungeons[5u64].small_keys = 3u8
+    g1.save.slots[0u64].dungeons[5u64].dungeon_items = DUNGEON_ITEM_BOSS_KEY | DUNGEON_ITEM_MAP | DUNGEON_ITEM_COMPASS
+
+    // Mutate Ganon's Castle 4/6 Sage Barriers
+    g1.save.slots[0u64].dungeons[11u64].special_mask = GANON_BARRIER_FOREST | GANON_BARRIER_WATER | GANON_BARRIER_SHADOW | GANON_BARRIER_FIRE
+
+    // Enter Water Temple R3 -> set water_level = Mid (1) -> cast Farore's Wind SET!
+    assert(world_transition_zone(mut g1, ZONE_WATER_TEMPLE, 0u8))
+    assert(dungeon_transition_room(mut g1, 3u8, 2.5f32, -1.5f32))
+    assert(dungeon_on_song_played(mut g1, SONG_BIT_LULLABY))
+    assert(g1.dungeon.water_level == WATER_LEVEL_MID)
+    g1.player.pos = Vec3.new(2.5f32, 0.0f32, -1.5f32)
+    g1.player.yaw = 1.25f32
+    let magic_before = g1.save.slots[0u64].magic
+    assert(dungeon_use_farores_wind(mut g1, FW_ACTION_SET))
+    assert(g1.save.slots[0u64].magic == magic_before - 6u8)
+    assert(g1.save.slots[0u64].farores_wind.active == 1u8)
+    assert(g1.save.slots[0u64].farores_wind.dungeon_id == 7u8)
+    assert(g1.save.slots[0u64].farores_wind.room_id == 3u16)
+
+    // Export 4096-byte "OOTB" SRAM and reload into brand-new GameState!
+    g1.save.slots[0u64].spawn_zone_id = ZONE_WATER_TEMPLE
+    g1.save.last_active_slot = 0u32
+    let sram = Vec.filled(SAVE_RAM_BYTES_U64, move 0u8)
+    assert(g1.export_save(mut sram.view_of_mut()) == SAVE_RAM_BYTES)
+
+    let g2 = GameState.new(9999u32)
+    o3_enter_slot0(mut g2)
+    assert(g2.load_save(sram.view_of()) == 1u32)
+    assert(g2.zone_id == ZONE_WATER_TEMPLE)
+    assert(g2.dungeon.room_id == 0u8)
+    assert(g2.dungeon.water_level == WATER_LEVEL_MID)
+    assert((g2.save.slots[0u64].dungeons[5u64].special_mask & (FOREST_SPEC_TWIST_W | FOREST_SPEC_BLOCK_MAZE)) == (FOREST_SPEC_TWIST_W | FOREST_SPEC_BLOCK_MAZE))
+    assert(g2.save.slots[0u64].dungeons[11u64].special_mask == (GANON_BARRIER_FOREST | GANON_BARRIER_WATER | GANON_BARRIER_SHADOW | GANON_BARRIER_FIRE))
+    assert(pack_telemetry_keys(g2.save.slots[0u64], ZONE_FOREST_TEMPLE) == (3u32 | (1u32 << 8u32) | (1u32 << 9u32) | (1u32 << 10u32)))
+
+    // Farore's Wind RETURN warps directly back to Water Temple R3 (2.5, 0, -1.5)!
+    assert(dungeon_use_farores_wind(mut g2, FW_ACTION_RETURN))
+    assert(g2.dungeon.room_id == 3u8)
+    assert(std.f32.abs(g2.player.pos.x - 2.5f32) < 0.02f32)
+    assert(std.f32.abs(g2.player.pos.z - (-1.5f32)) < 0.02f32)
+    // Farore's Wind DISPEL clears warp point; subsequent RETURN fails!
+    assert(dungeon_use_farores_wind(mut g2, FW_ACTION_DISPEL))
+    assert(!dungeon_use_farores_wind(mut g2, FW_ACTION_RETURN))
+}
+
+// ============================================================================
+// 9. FORMAL EXHAUSTIVE KEY-PERMUTATION SOFTLOCK-FREEDOM PROOF (ALL 12 DUNGEONS)
+// ============================================================================
+
+test "o3_formal_exhaustive_key_softlock_freedom_all_12_dungeons" {
+    let d: u8 = 0u8
+    while d < 12u8 {
+        assert(dungeon_verify_keys_softlock_free(d))
+        d += 1u8
+    }
+}
+
+// ============================================================================
+// 10. FORMAL GLITCHLESS SOLVABILITY DAG, NON-LINEAR ORDER & ABLATION PROOFS
+// ============================================================================
+
+test "o3_formal_glitchless_solvability_dag_and_non_linear_order_proofs" {
+    // 1. Acyclicity proof (Kahn's topological sort confirms ZERO circular dependencies!)
+    assert(dungeon_verify_dag_acyclic())
+
+    // 2. Full glitchless solvability from Kokiri Start -> Ganon Victory!
+    let full = dungeon_verify_glitchless_dag(0u64)
+    assert((full & (1u64 << DAG_BIT_VICTORY)) != 0u64)
+    assert((full & (1u64 << DAG_BIT_ICE_ARROWS)) != 0u64)
+    assert((full & (1u64 << DAG_BIT_EPONA)) != 0u64)
+
+    // 3. Fire-before-Forest non-linear proof: blocking Forest Medallion & Fairy Bow STILL reaches Megaton Hammer & Fire Medallion!
+    let fire_first = dungeon_verify_glitchless_dag((1u64 << DAG_BIT_FOREST_MED) | (1u64 << DAG_BIT_FAIRY_BOW))
+    assert((fire_first & (1u64 << DAG_BIT_MEGATON_HAMMER)) != 0u64)
+    assert((fire_first & (1u64 << DAG_BIT_FIRE_MED)) != 0u64)
+    assert((fire_first & (1u64 << DAG_BIT_VICTORY)) == 0u64)
+
+    // 4. Spirit-before-Shadow non-linear proof: blocking Shadow Medallion, Hover Boots & Nocturne STILL reaches Mirror Shield & Spirit Medallion!
+    let spirit_first = dungeon_verify_glitchless_dag((1u64 << DAG_BIT_SHADOW_MED) | (1u64 << DAG_BIT_HOVER_BOOTS) | (1u64 << DAG_BIT_NOCTURNE))
+    assert((spirit_first & (1u64 << DAG_BIT_SILVER_GAUNTLETS)) != 0u64)
+    assert((spirit_first & (1u64 << DAG_BIT_MIRROR_SHIELD)) != 0u64)
+    assert((spirit_first & (1u64 << DAG_BIT_SPIRIT_MED)) != 0u64)
+    assert((spirit_first & (1u64 << DAG_BIT_VICTORY)) == 0u64)
+
+    // 5. Optionality proof: blocking Epona + Ice Arrows STILL reaches Victory!
+    let no_opt = dungeon_verify_glitchless_dag((1u64 << DAG_BIT_EPONA) | (1u64 << DAG_BIT_ICE_ARROWS))
+    assert((no_opt & (1u64 << DAG_BIT_VICTORY)) != 0u64)
+
+    // 6. Mandatory Gate Ablation Proofs: blocking ANY mandatory item/song/medallion makes Victory strictly UNREACHABLE!
+    let mandatory: [u64; 22] = [
+        DAG_BIT_KOKIRI_SWORD, DAG_BIT_DEKU_SHIELD, DAG_BIT_SLINGSHOT, DAG_BIT_BOMB_BAG,
+        DAG_BIT_BOOMERANG, DAG_BIT_LULLABY, DAG_BIT_SONG_OF_TIME, DAG_BIT_MASTER_SWORD,
+        DAG_BIT_HOOKSHOT, DAG_BIT_FAIRY_BOW, DAG_BIT_MEGATON_HAMMER, DAG_BIT_IRON_BOOTS,
+        DAG_BIT_LONGSHOT, DAG_BIT_FIRE_ARROWS, DAG_BIT_SONG_OF_STORMS, DAG_BIT_LENS_OF_TRUTH,
+        DAG_BIT_DINS_FIRE, DAG_BIT_HOVER_BOOTS, DAG_BIT_SILVER_GAUNTLETS, DAG_BIT_MIRROR_SHIELD,
+        DAG_BIT_LIGHT_ARROWS, DAG_BIT_GOLDEN_GAUNTLETS,
+    ]
+    let i: u64 = 0u64
+    while i < mandatory.len() {
+        let ablated = dungeon_verify_glitchless_dag(1u64 << mandatory[i])
+        assert((ablated & (1u64 << DAG_BIT_VICTORY)) == 0u64)
+        i += 1u64
+    }
+}
+
+// ============================================================================
+// 11. ZERO HEAP ALLOCATIONS (@budget(max_heap_allocs: 0)) IN DUNGEON HOT LOOPS
+// ============================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn o3_hot_loop_dungeon_step_render_and_audio(
+    mut g: GameState,
+    mut fb: [u8],
+    mut pcm: [f32],
+    mut tel: [u32],
+) {
+    let f: u32 = 0u32
+    while f < 6u32 {
+        let _ = g.step_frame(0u32, 32i32, 96i32)
+        let _ = g.render_rgba(mut fb)
+        let _ = g.drain_audio(mut pcm)
+        let _ = g.read_telemetry(mut tel)
+        f += 1u32
+    }
+    // Live room transition, Lullaby water change, and door/chest checks with 0 heap allocations!
+    let _ = dungeon_transition_room(mut g, 1u8, 0.0f32, 5.0f32)
+    let _ = dungeon_on_song_played(mut g, SONG_BIT_LULLABY)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    let _ = g.render_rgba(mut fb)
+    let _ = dungeon_transition_room(mut g, 0u8, 0.0f32, 4.0f32)
+    let _ = g.render_rgba(mut fb)
+}
+
+test "o3_inv_zero_heap_allocs_in_dungeon_step_render_and_room_transitions" {
+    let g = GameState.new(3011u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+    let fb = Vec.filled(FB_BYTES_U64, move 0u8)
+    let pcm = Vec.filled(AUDIO_SAMPLES_PER_FRAME_U64, move 0.0f32)
+    let tel = Vec.filled(TELEMETRY_WORDS_U64, move 0u32)
+
+    assert(world_transition_zone(mut g, ZONE_WATER_TEMPLE, 0u8))
+    o3_hot_loop_dungeon_step_render_and_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), mut tel.view_of_mut())
+    assert(g.dungeon.water_level == WATER_LEVEL_LOW)
+
+    assert(world_transition_zone(mut g, ZONE_GANONS_CASTLE, 0u8))
+    dungeon_start_collapse_escape(mut g)
+    o3_hot_loop_dungeon_step_render_and_audio(mut g, mut fb.view_of_mut(), mut pcm.view_of_mut(), mut tel.view_of_mut())
+    assert(g.collapse_timer_frames > 0u32)
+}
+
+// ============================================================================
+// 12. LIVE CONTROLLER INPUT, OCARINA PLAYBACK, HUD WATER BADGE & STEP-ON SWITCHES
+// ============================================================================
+
+priv fn o3_tap_btn(mut g: GameState, btn: u16) {
+    let _ = g.step_frame(btn.to_u32(), 0i32, 0i32)
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+}
+
+test "o3_trans_live_controller_input_ocarina_hud_and_barred_doors" {
+    let g = GameState.new(3012u32)
+    o3_enter_slot0(mut g)
+    o3_equip_all_adult_gear(mut g)
+
+    // 1. Live BTN_A opening a chest, live walk-through unlocked door, and live BTN_A unlocking a Small Key door!
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    let k0_idx = o3_find_chest_by_reward(g, DREWARD_SMALL_KEY, 0u8)
+    let k0_pos = g.dungeon_chests[k0_idx].pos
+    g.player.pos = Vec3.new(k0_pos.x, 0.0f32, k0_pos.z)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    o3_tap_btn(mut g, BTN_A)
+    assert(g.save.slots[0u64].dungeons[5u64].small_keys == 1u8)
+
+    // Walk into unlocked R0 -> R1 door via live step_frame
+    let d01 = o3_find_door_to(g, 1u8)
+    let d01_box = g.dungeon_doors[d01]
+    g.dungeon.door_cooldown = 0u8
+    g.player.pos = Vec3.new((d01_box.min_x + d01_box.max_x) * 0.5f32, 0.0f32, g.world.min_z + 0.9f32)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.dungeon.room_id == 1u8)
+
+    // Live BTN_A on locked Small Key door R1 -> R4 consumes key and transitions!
+    let d14 = o3_find_door_by_bit(g, 0u8)
+    let d14_box = g.dungeon_doors[d14]
+    let d14_cx = std.f32.clamp((d14_box.min_x + d14_box.max_x) * 0.5f32, g.world.min_x + 0.8f32, g.world.max_x - 0.8f32)
+    let d14_cz = std.f32.clamp((d14_box.min_z + d14_box.max_z) * 0.5f32, g.world.min_z + 0.8f32, g.world.max_z - 0.8f32)
+    g.player.pos = Vec3.new(d14_cx, 0.0f32, d14_cz)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    o3_tap_btn(mut g, BTN_A)
+    assert(g.dungeon.room_id == 4u8)
+    assert(g.save.slots[0u64].dungeons[5u64].small_keys == 0u8)
+
+    // 2. Live Water Temple High-water swim-exit back to Lake Hylia + live 6-note Ocarina Lullaby + HUD badge delta!
+    assert(world_transition_zone(mut g, ZONE_WATER_TEMPLE, 0u8))
+    assert(g.dungeon.water_level == WATER_LEVEL_HIGH)
+    assert(g.portals.len() == 1u64)
+    let exit_p = g.portals[0u64]
+    g.world.portal_cooldown = 0u8
+    g.player.pos = Vec3.new((exit_p.min_x + exit_p.max_x) * 0.5f32, 4.65f32, (exit_p.min_z + exit_p.max_z) * 0.5f32)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.zone_id == ZONE_LAKE_HYLIA)
+
+    // Re-enter Water Temple -> R1 -> capture W:HI HUD -> play live 6-note Zelda's Lullaby -> verify W:LO + HUD delta!
+    assert(world_transition_zone(mut g, ZONE_WATER_TEMPLE, 0u8))
+    assert(dungeon_transition_room(mut g, 1u8, 0.0f32, 4.0f32))
+    let fb_hi = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g.render_rgba(mut fb_hi.view_of_mut()) == FB_BYTES)
+
+    o3_tap_btn(mut g, BTN_C_DOWN)
+    assert(g.mode is .OcarinaPlaying)
+    o3_tap_btn(mut g, BTN_C_LEFT)
+    o3_tap_btn(mut g, BTN_C_UP)
+    o3_tap_btn(mut g, BTN_C_RIGHT)
+    o3_tap_btn(mut g, BTN_C_LEFT)
+    o3_tap_btn(mut g, BTN_C_UP)
+    o3_tap_btn(mut g, BTN_C_RIGHT)
+    o3_tap_btn(mut g, BTN_B)
+    assert(g.mode is .Playing)
+    assert(g.dungeon.water_level == WATER_LEVEL_LOW)
+    assert(g.waters.len() >= 1u64 && g.waters[0u64].surface_y < -2.0f32)
+
+    let fb_lo = Vec.filled(FB_BYTES_U64, move 0u8)
+    assert(g.render_rgba(mut fb_lo.view_of_mut()) == FB_BYTES)
+    let hud_diff: u32 = 0u32
+    let hy: u64 = 219u64
+    while hy < 231u64 {
+        let hx: u64 = 108u64
+        while hx < 138u64 {
+            let off = (hy * FB_WIDTH_U64 + hx) * 4u64
+            if fb_hi[off] != fb_lo[off] || fb_hi[off + 1u64] != fb_lo[off + 1u64] || fb_hi[off + 2u64] != fb_lo[off + 2u64] {
+                hud_diff += 1u32
+            }
+            hx += 1u64
+        }
+        hy += 1u64
+    }
+    assert(hud_diff > 0u32)
+
+    // 3. Live Step-On DSW_FLOOR (Deku Tree R3) & Live Ruto Pickup (BTN_A) + Step-On DSW_WEIGHT (Jabu-Jabu R2)!
+    assert(world_transition_zone(mut g, ZONE_DEKU_TREE, 0u8))
+    assert(dungeon_transition_room(mut g, 3u8, 0.0f32, 4.5f32))
+    assert((g.save.slots[0u64].dungeons[0u64].special_mask & DEKU_SPEC_WEB_1F) == 0u8)
+    g.player.pos = Vec3.new(0.0f32, 0.0f32, 0.0f32)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert((g.save.slots[0u64].dungeons[0u64].special_mask & DEKU_SPEC_WEB_1F) != 0u8)
+
+    assert(world_transition_zone(mut g, ZONE_JABU_JABUS_BELLY, 0u8))
+    assert(dungeon_transition_room(mut g, 2u8, 0.0f32, 4.5f32))
+    let ruto_sw = o3_find_switch_by_kind_param(g, DSW_RUTO_NPC, JABU_SPEC_RUTO_MET)
+    let ruto_pos = g.dungeon_switches[ruto_sw].pos
+    g.player.pos = Vec3.new(ruto_pos.x, 0.0f32, ruto_pos.z)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    o3_tap_btn(mut g, BTN_A)
+    assert(g.dungeon.ruto_carried && (g.motion.carry is .Ruto))
+    let w_sw = o3_find_switch_by_kind_param(g, DSW_WEIGHT, JABU_SPEC_RUTO_SWITCH)
+    let w_pos = g.dungeon_switches[w_sw].pos
+    g.player.pos = Vec3.new(w_pos.x, 0.0f32, w_pos.z)
+    g.player.vel = Vec3.zero()
+    let _ = g.step_frame(0u32, 0i32, 0i32)
+    assert(g.dungeon.ruto_on_switch && !g.dungeon.ruto_carried)
+    assert((g.save.slots[0u64].dungeons[2u64].special_mask & JABU_SPEC_RUTO_SWITCH) != 0u8)
+
+    // 4. Live dungeon_on_room_enemies_cleared preserves room_enemies_alive == 0 across same-room rebuild!
+    assert(world_transition_zone(mut g, ZONE_FOREST_TEMPLE, 0u8))
+    assert(dungeon_transition_room(mut g, 4u8, 0.0f32, 4.0f32))
+    assert(g.dungeon.room_enemies_alive > 0u8)
+    assert(dungeon_on_room_enemies_cleared(mut g))
+    assert(g.dungeon.room_enemies_alive == 0u8)
+}
+

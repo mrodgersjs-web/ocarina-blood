@@ -1,0 +1,11 @@
+# Seeded defect red-proof for o3-dungeon-rooms-state
+# Defect: Truncate Deku Tree room_count from 7 to 6 in DUNGEON_META (dungeon_data.blood), breaking 108-room total invariant
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o3_state_") || { echo "FAIL o3-dungeon-rooms-state check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o3_state_all_12_dungeons_108_rooms_tri_budget_pools_and_parent_exits (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o3_state_all_12_dungeons_108_rooms_tri_budget_pools_and_parent_exits (ocarina_core/tests/dungeon_dag_tests.blood:188)
+107 != 108
+
+  rerun: blood test ocarina.core.o3_state_all_12_dungeons_108_rooms_tri_budget_pools_and_parent_exits --engine native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+FAIL o3-dungeon-rooms-state check_failed

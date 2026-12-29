@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b101b">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Clean-room N64-style Ocarina of Time written in Blood WebAssembly for iPhone, Android, and Desktop.">
+
+  <!-- iOS Safari & Android Chrome Standalone Home-Screen PWA -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ocarina Blood">
+
+  <!-- Strictly relative ./ asset URLs (GitHub Pages /ocarina-blood/ subpath safe) -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+
+  <title>Ocarina of Time — Blood N64</title>
+</head>
+<body>
+  <div id="app-shell" class="app-shell" data-aspect="4:3" data-controls="auto">
+
+    <!-- Top Utility Bar (single row in Portrait/Desktop; left/right corner cells in Mobile Landscape) -->
+    <header class="shell-utils">
+      <div class="brand-badge" aria-hidden="true">
+        <svg class="brand-crest" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <polygon points="12,2 17,11 7,11" fill="#eab308"/>
+          <polygon points="7,12 12,21 2,21" fill="#eab308"/>
+          <polygon points="17,12 22,21 12,21" fill="#eab308"/>
+        </svg>
+        <span class="brand-text">OCARINA</span>
+      </div>
+
+      <div class="util-group util-group-left" role="toolbar" aria-label="Audio, songs, and save controls">
+        <button
+          id="btn-mute"
+          class="util-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="Tap to enable audio"
+          data-audio-state="suspended">
+          <svg class="icon-sound-on" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" fill="currentColor"/>
+          </svg>
+          <svg class="icon-sound-off" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4zm15.59-1.59L18.17 6l-2.59 2.59L13 6l-1.41 1.41L14.17 10l-2.58 2.59L13 14l2.58-2.59L18.17 14l1.42-1.41L17 10l2.59-2.59z" fill="currentColor"/>
+          </svg>
+          <span class="util-badge" aria-hidden="true"></span>
+        </button>
+
+        <button
+          id="btn-song-sheet"
+          class="util-btn"
+          type="button"
+          aria-haspopup="dialog"
+          aria-controls="song-sheet-dialog"
+          aria-label="Open Ocarina Song Sheet">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/>
+          </svg>
+        </button>
+
+        <button
+          id="btn-quicksave"
+          class="util-btn"
+          type="button"
+          aria-label="Quick-Save SRAM">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z" fill="currentColor"/>
+          </svg>
+        </button>
+
+        <button
+          id="btn-aspect"
+          class="util-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="Toggle display scaling between 4:3 fit and integer pixel"
+          data-aspect-mode="4:3">
+          <span class="util-code" aria-hidden="true">4:3</span>
+        </button>
+      </div>
+
+      <div class="util-group util-group-right" role="toolbar" aria-label="Save file and controller controls">
+        <button
+          id="btn-save-export"
+          class="util-btn"
+          type="button"
+          aria-label="Export save file (.osave)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M5 20h14v-2H5v2zm7-18L5.33 9h3.84v4h5.66V9h3.84L12 2z" fill="currentColor"/>
+          </svg>
+        </button>
+
+        <!-- Accessible >=44x44 file import control: both <label> AND <input> measure >=44x44 CSS px -->
+        <label class="util-btn util-file-btn" for="input-save-import" id="label-save-import">
+          <input
+            id="input-save-import"
+            type="file"
+            accept=".osave,.json,application/octet-stream"
+            aria-label="Import save file (.osave)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M5 20h14v-2H5v2zm14-11h-4V3H9v6H5l7 7 7-7z" fill="currentColor"/>
+          </svg>
+          <span class="visually-hidden">Import save file</span>
+        </label>
+
+        <button
+          id="btn-controls-toggle"
+          class="util-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="Toggle virtual controller">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M7 9h2v2h2v2H9v2H7v-2H5v-2h2V9zm9.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm2.5 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM6 6h12a5 5 0 0 1 5 5v2a5 5 0 0 1-5 5H6a5 5 0 0 1-5-5v-2a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-2a3 3 0 0 0-3-3H6z" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Center 320x240 3D Game Screen Landmark -->
+    <main id="game-stage" class="screen-stage">
+      <h1 class="visually-hidden">The Legend of Zelda: Ocarina of Time (Blood N64)</h1>
+      <div class="canvas-bezel">
+        <canvas
+          id="game-canvas"
+          width="320"
+          height="240"
+          tabindex="0"
+          role="application"
+          aria-label="Ocarina of Time 3D game screen. WASD or Arrows to move, J or Enter for A, K or Z for B, Shift or L for Z-Target, U for R Shield, M for L Map, I O P semicolon for C-buttons, Space or Escape for Start, Q for Ocarina, F2 for Quick-Save."></canvas>
+
+        <!-- Boot loading overlay (solid dark panel, hidden immediately after Frame 0 paints) -->
+        <div id="loading-overlay" class="loading-overlay" aria-live="polite">
+          <div class="loading-crest" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
+              <polygon points="12,2 17,11 7,11" fill="#eab308"/>
+              <polygon points="7,12 12,21 2,21" fill="#eab308"/>
+              <polygon points="17,12 22,21 12,21" fill="#eab308"/>
+            </svg>
+          </div>
+          <p id="loading-text" class="loading-text">Loading cartridge...</p>
+          <div class="loading-track" role="progressbar" aria-label="Loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="loading-progressbar">
+            <div id="loading-progress" class="loading-fill"></div>
+          </div>
+        </div>
+
+        <!-- Unobtrusive non-blocking audio unlock cue (pointer-events: none; auto-hides on unlock) -->
+        <div id="audio-hint" class="audio-hint" aria-hidden="true" hidden>
+          Tap to enable sound
+        </div>
+
+        <!-- Non-blocking status toast (solid panel, dismissible, no blur filters) -->
+        <div id="status-toast" class="status-toast" role="status" hidden>
+          <span id="status-toast-text" class="status-toast-text"></span>
+          <button id="btn-toast-dismiss" class="status-toast-dismiss" type="button" aria-label="Dismiss notification">&times;</button>
+        </div>
+
+        <!-- Failure / WASM trap recovery card (manual Retry, never auto-reloads) -->
+        <div id="error-card" class="error-card" role="alert" hidden>
+          <h2 id="error-title">Unable to start game</h2>
+          <p id="error-detail"></p>
+          <button id="btn-error-retry" class="error-retry-btn" type="button">Retry</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Virtual N64 Multi-Touch Controller Deck + Auto-Morph Ocarina Pad -->
+    <div
+      id="controller-deck"
+      class="controller-deck"
+      data-ocarina-active="false"
+      role="group"
+      aria-label="Virtual N64 Controller">
+
+      <!-- Left Shoulder Strip: Z-Target, Hold/Toggle switch, L button -->
+      <div class="deck-shoulders-left" role="group" aria-label="Left shoulder controls">
+        <button
+          id="btn-z"
+          class="shoulder-btn shoulder-btn-z"
+          type="button"
+          data-button="z"
+          data-pressed="false"
+          data-z-latched="false"
+          data-navi="off"
+          aria-label="Z-Target trigger">
+          <span class="shoulder-label" aria-hidden="true">Z</span>
+        </button>
+
+        <button
+          id="btn-z-mode"
+          class="shoulder-btn shoulder-btn-zmode"
+          type="button"
+          data-z-mode="hold"
+          aria-pressed="false"
+          aria-label="Z-Target mode: Hold (tap to switch to Toggle)">
+          <span class="zmode-label" aria-hidden="true">HOLD</span>
+        </button>
+
+        <button
+          id="btn-l"
+          class="shoulder-btn shoulder-btn-l"
+          type="button"
+          data-button="l"
+          data-pressed="false"
+          aria-label="L button (Map / Page Left)">
+          <span class="shoulder-label" aria-hidden="true">L</span>
+        </button>
+      </div>
+
+      <!-- Right Shoulder Strip: Quick Ocarina (D-Up), Red START, R Shield -->
+      <div class="deck-shoulders-right" role="group" aria-label="Right shoulder and menu controls">
+        <button
+          id="btn-ocarina"
+          class="shoulder-btn shoulder-btn-oca"
+          type="button"
+          data-button="d-up"
+          data-pressed="false"
+          aria-label="Play Ocarina">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/>
+          </svg>
+          <span class="shoulder-sub" aria-hidden="true">OCA</span>
+        </button>
+
+        <button
+          id="btn-start"
+          class="shoulder-btn shoulder-btn-start"
+          type="button"
+          data-button="start"
+          data-pressed="false"
+          aria-label="Start button (Pause / Subscreen)">
+          <span class="shoulder-label" aria-hidden="true">START</span>
+        </button>
+
+        <button
+          id="btn-r"
+          class="shoulder-btn shoulder-btn-r"
+          type="button"
+          data-button="r"
+          data-pressed="false"
+          aria-label="R button (Shield / Page Right)">
+          <span class="shoulder-label" aria-hidden="true">R</span>
+        </button>
+      </div>
+
+      <!-- Left Thumb Zone: Pointer-Captured 360-Degree N64 Analog Thumbstick -->
+      <div class="deck-left">
+        <div
+          id="stick-zone"
+          class="stick-zone"
+          data-active="false"
+          role="group"
+          aria-label="Virtual Analog Stick">
+          <div id="stick" class="stick-base" data-control="stick" data-active="false">
+            <span class="stick-gate" aria-hidden="true"></span>
+            <div id="stick-puck" class="stick-puck" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Thumb Zone: Normal N64 Cluster OR Auto-Morphed 5-Note Ocarina Pad -->
+      <div class="deck-right">
+        <div id="n64-action-cluster" class="n64-action-cluster" role="group" aria-label="N64 Action and C Buttons">
+          <div class="c-diamond" role="group" aria-label="C-Buttons">
+            <button
+              id="btn-c-up"
+              class="c-btn c-btn-up"
+              type="button"
+              data-button="c-up"
+              data-pressed="false"
+              aria-label="C-Up button (Look / Navi)">
+              <span class="c-cap" aria-hidden="true">▲</span>
+            </button>
+            <button
+              id="btn-c-left"
+              class="c-btn c-btn-left"
+              type="button"
+              data-button="c-left"
+              data-pressed="false"
+              aria-label="C-Left item button">
+              <span class="c-cap" aria-hidden="true">◀</span>
+            </button>
+            <button
+              id="btn-c-down"
+              class="c-btn c-btn-down"
+              type="button"
+              data-button="c-down"
+              data-pressed="false"
+              aria-label="C-Down button (Ocarina / Item)">
+              <span class="c-cap" aria-hidden="true">▼</span>
+            </button>
+            <button
+              id="btn-c-right"
+              class="c-btn c-btn-right"
+              type="button"
+              data-button="c-right"
+              data-pressed="false"
+              aria-label="C-Right item button">
+              <span class="c-cap" aria-hidden="true">▶</span>
+            </button>
+          </div>
+
+          <div class="ab-pair" role="group" aria-label="B and A Buttons">
+            <button
+              id="btn-b"
+              class="n64-btn n64-btn-b"
+              type="button"
+              data-button="b"
+              data-pressed="false"
+              aria-label="B button (Sword / Cancel)">
+              <span class="n64-cap" aria-hidden="true">B</span>
+            </button>
+            <button
+              id="btn-a"
+              class="n64-btn n64-btn-a"
+              type="button"
+              data-button="a"
+              data-pressed="false"
+              data-context-action="0"
+              aria-label="A button">
+              <span class="n64-cap" aria-hidden="true">
+                <span class="btn-a-key">A</span>
+                <span id="btn-a-ctx" class="btn-a-ctx"></span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Auto-Morphed 5-Note Ocarina Pad (visible when telemetry.ocarina_active == 1) -->
+        <div id="ocarina-pad" class="ocarina-pad" role="group" aria-label="Ocarina 5-Note Pad" hidden>
+          <div id="ocarina-cheat-banner" class="ocarina-cheat-banner" aria-live="polite">
+            <span class="cheat-chip">Lullaby: B4 D5 A4</span>
+            <span class="cheat-chip">Sun: A4 F4 D5</span>
+            <span class="cheat-chip">Time: A4 D4 F4</span>
+          </div>
+          <div class="ocarina-grid">
+            <button
+              id="btn-oca-d4"
+              class="oca-btn oca-btn-a"
+              type="button"
+              data-button="a"
+              data-pressed="false"
+              aria-label="Ocarina note D4 (A)">
+              <span class="oca-note" aria-hidden="true">D4</span>
+              <span class="oca-sub" aria-hidden="true">A</span>
+            </button>
+            <button
+              id="btn-oca-f4"
+              class="oca-btn oca-btn-c"
+              type="button"
+              data-button="c-down"
+              data-pressed="false"
+              aria-label="Ocarina note F4 (C-Down)">
+              <span class="oca-note" aria-hidden="true">F4</span>
+              <span class="oca-sub" aria-hidden="true">C▼</span>
+            </button>
+            <button
+              id="btn-oca-a4"
+              class="oca-btn oca-btn-c"
+              type="button"
+              data-button="c-right"
+              data-pressed="false"
+              aria-label="Ocarina note A4 (C-Right)">
+              <span class="oca-note" aria-hidden="true">A4</span>
+              <span class="oca-sub" aria-hidden="true">C▶</span>
+            </button>
+            <button
+              id="btn-oca-b4"
+              class="oca-btn oca-btn-c"
+              type="button"
+              data-button="c-left"
+              data-pressed="false"
+              aria-label="Ocarina note B4 (C-Left)">
+              <span class="oca-note" aria-hidden="true">B4</span>
+              <span class="oca-sub" aria-hidden="true">C◀</span>
+            </button>
+            <button
+              id="btn-oca-d5"
+              class="oca-btn oca-btn-c"
+              type="button"
+              data-button="c-up"
+              data-pressed="false"
+              aria-label="Ocarina note D5 (C-Up)">
+              <span class="oca-note" aria-hidden="true">D5</span>
+              <span class="oca-sub" aria-hidden="true">C▲</span>
+            </button>
+            <button
+              id="btn-oca-flat"
+              class="oca-btn oca-btn-mod"
+              type="button"
+              data-button="z"
+              data-pressed="false"
+              aria-label="Flat pitch modifier (Z)">
+              <span class="oca-note" aria-hidden="true">Z ♭</span>
+              <span class="oca-sub" aria-hidden="true">FLAT</span>
+            </button>
+            <button
+              id="btn-oca-sharp"
+              class="oca-btn oca-btn-mod"
+              type="button"
+              data-button="r"
+              data-pressed="false"
+              aria-label="Sharp pitch modifier (R)">
+              <span class="oca-note" aria-hidden="true">R ♯</span>
+              <span class="oca-sub" aria-hidden="true">SHARP</span>
+            </button>
+            <button
+              id="btn-oca-exit"
+              class="oca-btn oca-btn-exit"
+              type="button"
+              data-button="b"
+              data-pressed="false"
+              aria-label="Exit Ocarina (B)">
+              <span class="oca-note" aria-hidden="true">EXIT</span>
+              <span class="oca-sub" aria-hidden="true">B</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Desktop Keyboard Legend (hidden on mobile/coarse viewports) -->
+    <footer class="desktop-hints" aria-label="Keyboard shortcuts">
+      <span><kbd>WASD</kbd>/<kbd>Arrows</kbd> Stick</span>
+      <span><kbd>J</kbd>/<kbd>Enter</kbd> A</span>
+      <span><kbd>K</kbd>/<kbd>Z</kbd> B</span>
+      <span><kbd>Shift</kbd>/<kbd>L</kbd> Z</span>
+      <span><kbd>U</kbd> R</span>
+      <span><kbd>M</kbd> L</span>
+      <span><kbd>I</kbd><kbd>O</kbd><kbd>P</kbd><kbd>;</kbd> C</span>
+      <span><kbd>Space</kbd>/<kbd>Esc</kbd> Start</span>
+      <span><kbd>Q</kbd> Ocarina</span>
+      <span><kbd>F2</kbd> Save</span>
+    </footer>
+
+    <!-- Native Modal Song Sheet Dialog (solid dark panel; synced live to telemetry.songs_mask) -->
+    <dialog id="song-sheet-dialog" class="song-sheet-dialog" aria-labelledby="song-sheet-title">
+      <div class="song-dialog-header">
+        <h2 id="song-sheet-title">Ocarina Song Sheet</h2>
+        <button id="btn-song-sheet-close" class="song-close-btn" type="button" aria-label="Close Song Sheet">&times;</button>
+      </div>
+      <p class="song-legend">
+        Notes: <strong>A</strong>=D4 &middot; <strong>C▼</strong>=F4 &middot; <strong>C▶</strong>=A4 &middot; <strong>C◀</strong>=B4 &middot; <strong>C▲</strong>=D5 &middot; <strong>Z</strong>=♭ &middot; <strong>R</strong>=♯ &middot; <strong>Stick</strong>=Bend/Vibrato
+      </p>
+      <ul id="song-sheet-list" class="song-list" role="list">
+        <li class="song-row" data-song-bit="0" data-unlocked="false">
+          <span class="song-name">Zelda's Lullaby</span>
+          <span class="song-seq">C◀ C▲ C▶ C◀ C▲ C▶</span>
+        </li>
+        <li class="song-row" data-song-bit="1" data-unlocked="false">
+          <span class="song-name">Epona's Song</span>
+          <span class="song-seq">C▲ C◀ C▶ C▲ C◀ C▶</span>
+        </li>
+        <li class="song-row" data-song-bit="2" data-unlocked="false">
+          <span class="song-name">Saria's Song</span>
+          <span class="song-seq">C▼ C▶ C◀ C▼ C▶ C◀</span>
+        </li>
+        <li class="song-row" data-song-bit="3" data-unlocked="false">
+          <span class="song-name">Sun's Song</span>
+          <span class="song-seq">C▶ C▼ C▲ C▶ C▼ C▲</span>
+        </li>
+        <li class="song-row" data-song-bit="4" data-unlocked="false">
+          <span class="song-name">Song of Time</span>
+          <span class="song-seq">C▶ A C▼ C▶ A C▼</span>
+        </li>
+        <li class="song-row" data-song-bit="5" data-unlocked="false">
+          <span class="song-name">Song of Storms</span>
+          <span class="song-seq">A C▼ C▲ A C▼ C▲</span>
+        </li>
+        <li class="song-row" data-song-bit="6" data-unlocked="false">
+          <span class="song-name">Minuet of Forest</span>
+          <span class="song-seq">A C▲ C◀ C▶ C◀ C▶</span>
+        </li>
+        <li class="song-row" data-song-bit="7" data-unlocked="false">
+          <span class="song-name">Bolero of Fire</span>
+          <span class="song-seq">C▼ A C▼ A C▶ C▼ C▶ C▼</span>
+        </li>
+        <li class="song-row" data-song-bit="8" data-unlocked="false">
+          <span class="song-name">Serenade of Water</span>
+          <span class="song-seq">A C▼ C▶ C▶ C◀</span>
+        </li>
+        <li class="song-row" data-song-bit="9" data-unlocked="false">
+          <span class="song-name">Nocturne of Shadow</span>
+          <span class="song-seq">C◀ C▶ C▶ A C◀ C▶ C▼</span>
+        </li>
+        <li class="song-row" data-song-bit="10" data-unlocked="false">
+          <span class="song-name">Requiem of Spirit</span>
+          <span class="song-seq">A C▼ A C▶ C▼ A</span>
+        </li>
+        <li class="song-row" data-song-bit="11" data-unlocked="false">
+          <span class="song-name">Prelude of Light</span>
+          <span class="song-seq">C▲ C▶ C▲ C▶ C◀ C▲</span>
+        </li>
+        <li class="song-row" data-song-bit="12" data-unlocked="false">
+          <span class="song-name">Scarecrow's Song</span>
+          <span class="song-seq">Custom 8-note melody</span>
+        </li>
+      </ul>
+    </dialog>
+
+    <!-- Centralized persistent screen-reader live region -->
+    <div id="status-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

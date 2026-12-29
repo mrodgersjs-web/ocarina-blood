@@ -1,0 +1,703 @@
+namespace ocarina.core
+
+// Vec3 Operations (Right-Handed World Space: +X East, +Y Up, -Z North)
+
+@inline(always)
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x: x, y: y, z: z }
+}
+
+@inline(always)
+pub fn Vec3.zero() -> Vec3 {
+    Vec3 { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+}
+
+@inline(always)
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+@inline(always)
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+@inline(always)
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 {
+    Vec3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+@inline(always)
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+@inline(always)
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+@inline(always)
+pub fn Vec3.len_sq(a: Vec3) -> f32 {
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+@inline(always)
+pub fn Vec3.len(a: Vec3) -> f32 {
+    std.f32.sqrt(a.len_sq())
+}
+
+@inline(always)
+pub fn Vec3.normalize(a: Vec3) -> Vec3 {
+    let lsq = a.len_sq()
+    if lsq <= 1.0e-12f32 {
+        return Vec3 { x: 0.0f32, y: 0.0f32, z: 0.0f32 }
+    }
+    let inv = 1.0f32 / std.f32.sqrt(lsq)
+    Vec3 { x: a.x * inv, y: a.y * inv, z: a.z * inv }
+}
+
+@inline(always)
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    Vec3 {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+    }
+}
+
+@inline(always)
+pub fn Vec3.is_finite(a: Vec3) -> bool {
+    std.f32.is_finite(a.x) && std.f32.is_finite(a.y) && std.f32.is_finite(a.z)
+}
+
+// Angle & Fixed-Point Helpers
+
+@inline(always)
+pub fn yaw_rad_to_u16(yaw: f32) -> u16 {
+    let tau = std.f32.TAU
+    let wrapped = yaw - std.f32.floor(yaw / tau) * tau
+    let norm = std.f32.clamp(wrapped / tau, 0.0f32, 0.9999847f32)
+    ((norm * 65536.0f32).to_u32_sat() & 0xFFFFu32).to_u16()
+}
+
+@inline(always)
+pub fn f32_to_q24_8_bits(v: f32) -> u32 {
+    (v * 256.0f32).to_i32_sat().to_u32()
+}
+
+@inline(always)
+pub fn f32_to_q16_16(v: f32) -> i32 {
+    (v * 65536.0f32).to_i32_sat()
+}
+
+@inline(always)
+pub fn q16_16_to_f32(v: i32) -> f32 {
+    v.to_f32() * (1.0f32 / 65536.0f32)
+}
+
+@inline(always)
+pub fn math_wrap_angle(a: f32) -> f32 {
+    let pi = std.f32.PI
+    let tau = std.f32.TAU
+    let r = a - std.f32.floor((a + pi) / tau) * tau
+    r
+}
+
+@inline(always)
+pub fn math_lerp_angle(cur: f32, target: f32, t: f32) -> f32 {
+    let diff = math_wrap_angle(target - cur)
+    cur + diff * t
+}
+
+// Pure freestanding 2^x helper for audio pitch bend (guaranteed 0 host imports)
+@inline(always)
+pub fn math_exp2_small(x: f32) -> f32 {
+    let clamped = std.f32.clamp(x, -1.0f32, 1.0f32)
+    let t = clamped * 0.69314718f32
+    let t2 = t * t
+    let t3 = t2 * t
+    let t4 = t2 * t2
+    let t5 = t4 * t
+    1.0f32 + t + t2 * 0.5f32 + t3 * 0.16666667f32 + t4 * 0.041666668f32 + t5 * 0.008333334f32
+}
+
+// Row-Major 4x4 Matrix (64 B, @derive(Copy))
+
+pub fn Mat4.identity() -> Mat4 {
+    Mat4 {
+        m: [
+            1.0f32, 0.0f32, 0.0f32, 0.0f32,
+            0.0f32, 1.0f32, 0.0f32, 0.0f32,
+            0.0f32, 0.0f32, 1.0f32, 0.0f32,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.translation(t: Vec3) -> Mat4 {
+    Mat4 {
+        m: [
+            1.0f32, 0.0f32, 0.0f32, t.x,
+            0.0f32, 1.0f32, 0.0f32, t.y,
+            0.0f32, 0.0f32, 1.0f32, t.z,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.scale(s: Vec3) -> Mat4 {
+    Mat4 {
+        m: [
+            s.x,    0.0f32, 0.0f32, 0.0f32,
+            0.0f32, s.y,    0.0f32, 0.0f32,
+            0.0f32, 0.0f32, s.z,    0.0f32,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.rotation_x(rad: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(rad)
+    Mat4 {
+        m: [
+            1.0f32, 0.0f32, 0.0f32, 0.0f32,
+            0.0f32, c,      -s,     0.0f32,
+            0.0f32, s,      c,      0.0f32,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.rotation_y(rad: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(rad)
+    Mat4 {
+        m: [
+            c,      0.0f32, s,      0.0f32,
+            0.0f32, 1.0f32, 0.0f32, 0.0f32,
+            -s,     0.0f32, c,      0.0f32,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.rotation_z(rad: f32) -> Mat4 {
+    let (s, c) = std.f32.sin_cos(rad)
+    Mat4 {
+        m: [
+            c,      -s,     0.0f32, 0.0f32,
+            s,      c,      0.0f32, 0.0f32,
+            0.0f32, 0.0f32, 1.0f32, 0.0f32,
+            0.0f32, 0.0f32, 0.0f32, 1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    let out: [f32; 16] = [0.0f32; 16]
+    let r: u64 = 0u64
+    while r < 4u64 {
+        let ro = r * 4u64
+        let c: u64 = 0u64
+        while c < 4u64 {
+            out[ro + c] = a.m[ro] * b.m[c]
+                + a.m[ro + 1u64] * b.m[4u64 + c]
+                + a.m[ro + 2u64] * b.m[8u64 + c]
+                + a.m[ro + 3u64] * b.m[12u64 + c]
+            c += 1u64
+        }
+        r += 1u64
+    }
+    Mat4 { m: out }
+}
+
+// View matrix placing camera at `pos` looking at `target` with +Z forward, +X right, +Y up
+pub fn Mat4.look_at(pos: Vec3, target: Vec3) -> Mat4 {
+    let cb = CameraBasis.look_at(pos, target)
+    let tx = -Vec3.dot(cb.right, pos)
+    let ty = -Vec3.dot(cb.up, pos)
+    let tz = -Vec3.dot(cb.fwd, pos)
+    Mat4 {
+        m: [
+            cb.right.x, cb.right.y, cb.right.z, tx,
+            cb.up.x,    cb.up.y,    cb.up.z,    ty,
+            cb.fwd.x,   cb.fwd.y,   cb.fwd.z,   tz,
+            0.0f32,     0.0f32,     0.0f32,     1.0f32,
+        ],
+    }
+}
+
+pub fn Mat4.perspective(vfov_rad: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let half = vfov_rad * 0.5f32
+    let (s, c) = std.f32.sin_cos(half)
+    let f = if std.f32.abs(s) > 1.0e-6f32 { c / s } else { 1.7320508f32 }
+    let inv_span = 1.0f32 / std.f32.max(far - near, 1.0e-4f32)
+    Mat4 {
+        m: [
+            f / aspect, 0.0f32, 0.0f32,         0.0f32,
+            0.0f32,     f,      0.0f32,         0.0f32,
+            0.0f32,     0.0f32, far * inv_span, -(far * near) * inv_span,
+            0.0f32,     0.0f32, 1.0f32,         0.0f32,
+        ],
+    }
+}
+
+@inline(always)
+pub fn Mat4.transform_point(mat: Mat4, p: Vec3) -> Vec3 {
+    Vec3 {
+        x: mat.m[0] * p.x + mat.m[1] * p.y + mat.m[2] * p.z + mat.m[3],
+        y: mat.m[4] * p.x + mat.m[5] * p.y + mat.m[6] * p.z + mat.m[7],
+        z: mat.m[8] * p.x + mat.m[9] * p.y + mat.m[10] * p.z + mat.m[11],
+    }
+}
+
+@inline(always)
+pub fn Mat4.transform_dir(mat: Mat4, d: Vec3) -> Vec3 {
+    Vec3 {
+        x: mat.m[0] * d.x + mat.m[1] * d.y + mat.m[2] * d.z,
+        y: mat.m[4] * d.x + mat.m[5] * d.y + mat.m[6] * d.z,
+        z: mat.m[8] * d.x + mat.m[9] * d.y + mat.m[10] * d.z,
+    }
+}
+
+// CameraBasis (+Z forward in view space, +X right, +Y up)
+
+pub fn CameraBasis.look_at(pos: Vec3, target: Vec3) -> CameraBasis {
+    let diff = Vec3.sub(target, pos)
+    let fwd = if diff.len_sq() > 1.0e-10f32 {
+        diff.normalize()
+    } else {
+        Vec3 { x: 0.0f32, y: 0.0f32, z: -1.0f32 }
+    }
+    let world_up = Vec3 { x: 0.0f32, y: 1.0f32, z: 0.0f32 }
+    let raw_right = Vec3.cross(fwd, world_up)
+    let right = if raw_right.len_sq() > 1.0e-8f32 {
+        raw_right.normalize()
+    } else {
+        Vec3 { x: 1.0f32, y: 0.0f32, z: 0.0f32 }
+    }
+    let up = Vec3.cross(right, fwd).normalize()
+    CameraBasis { pos: pos, right: right, up: up, fwd: fwd }
+}
+
+@inline(always)
+pub fn CameraBasis.world_to_view(c: CameraBasis, p: Vec3) -> Vec3 {
+    let dx = p.x - c.pos.x
+    let dy = p.y - c.pos.y
+    let dz = p.z - c.pos.z
+    Vec3 {
+        x: dx * c.right.x + dy * c.right.y + dz * c.right.z,
+        y: dx * c.up.x + dy * c.up.y + dz * c.up.z,
+        z: dx * c.fwd.x + dy * c.fwd.y + dz * c.fwd.z,
+    }
+}
+
+@inline(always)
+pub fn CameraBasis.sphere_visible(c: CameraBasis, s: FrustumSphere) -> bool {
+    if !std.f32.is_finite(s.r) {
+        return false
+    }
+    let vc = c.world_to_view(Vec3 { x: s.cx, y: s.cy, z: s.cz })
+    if !vc.is_finite() {
+        return false
+    }
+    if vc.z + s.r < NEAR_Z {
+        return false
+    }
+    if vc.z - s.r > FAR_Z {
+        return false
+    }
+    if std.f32.abs(vc.x) > vc.z * FRUSTUM_TAN_H + s.r * FRUSTUM_SEC_H {
+        return false
+    }
+    if std.f32.abs(vc.y) > vc.z * FRUSTUM_TAN_V + s.r * FRUSTUM_SEC_V {
+        return false
+    }
+    true
+}
+
+// 3D Collision Primitives
+
+@inline(always)
+pub fn Aabb.intersects_aabb(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.max.x
+        && a.max.x >= b.min.x
+        && a.min.y <= b.max.y
+        && a.max.y >= b.min.y
+        && a.min.z <= b.max.z
+        && a.max.z >= b.min.z
+}
+
+@inline(always)
+pub fn Aabb.intersects_sphere(box: Aabb, s: FrustumSphere) -> bool {
+    let cx = std.f32.clamp(s.cx, box.min.x, box.max.x)
+    let cy = std.f32.clamp(s.cy, box.min.y, box.max.y)
+    let cz = std.f32.clamp(s.cz, box.min.z, box.max.z)
+    let dx = s.cx - cx
+    let dy = s.cy - cy
+    let dz = s.cz - cz
+    (dx * dx + dy * dy + dz * dz) <= s.r * s.r
+}
+
+@inline(always)
+pub fn FrustumSphere.intersects(a: FrustumSphere, b: FrustumSphere) -> bool {
+    let dx = a.cx - b.cx
+    let dy = a.cy - b.cy
+    let dz = a.cz - b.cz
+    let rs = a.r + b.r
+    (dx * dx + dy * dy + dz * dz) <= rs * rs
+}
+
+// Walkable ground triangle height query in XZ plane (rejects slopes > 60 deg)
+pub fn tri_ground_height(px: f32, pz: f32, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let ab = Vec3.sub(b, a)
+    let ac = Vec3.sub(c, a)
+    let n = Vec3.cross(ab, ac).normalize()
+    if n.y < 0.5f32 {
+        return .None
+    }
+    let v0x = b.x - a.x
+    let v0z = b.z - a.z
+    let v1x = c.x - a.x
+    let v1z = c.z - a.z
+    let v2x = px - a.x
+    let v2z = pz - a.z
+    let denom = v0x * v1z - v1x * v0z
+    if std.f32.abs(denom) < 1.0e-7f32 {
+        return .None
+    }
+    let inv_d = 1.0f32 / denom
+    let u = (v2x * v1z - v1x * v2z) * inv_d
+    let v = (v0x * v2z - v2x * v0z) * inv_d
+    let w = 1.0f32 - u - v
+    if u >= -1.0e-4f32 && v >= -1.0e-4f32 && w >= -1.0e-4f32 {
+        return .Some(w * a.y + u * b.y + v * c.y)
+    }
+    .None
+}
+
+// Cylinder-vs-AABB 2-pass wall-slide resolution (zero allocations)
+pub fn resolve_wall_slide(pos: Vec3, radius: f32, height: f32, colliders: [Aabb]) -> (Vec3, bool) {
+    if !pos.is_finite() || !std.f32.is_finite(radius) || !std.f32.is_finite(height) {
+        return (Vec3.zero(), false)
+    }
+    let cur = pos
+    let hit_wall = false
+    let r2 = radius * radius
+    let n = colliders.len()
+    let pass: u64 = 0u64
+    while pass < 2u64 {
+        let i: u64 = 0u64
+        while i < n {
+            let b = colliders[i]
+            if b.min.is_finite() && b.max.is_finite()
+                && cur.y + height > b.min.y && cur.y + 0.25f32 < b.max.y {
+                let cx = std.f32.clamp(cur.x, b.min.x, b.max.x)
+                let cz = std.f32.clamp(cur.z, b.min.z, b.max.z)
+                let dx = cur.x - cx
+                let dz = cur.z - cz
+                let d2 = dx * dx + dz * dz
+                if d2 < r2 {
+                    hit_wall = true
+                    if d2 > 1.0e-8f32 {
+                        let d = std.f32.sqrt(d2)
+                        let push = (radius - d) / d
+                        cur.x += dx * push
+                        cur.z += dz * push
+                    } else {
+                        let px_min = cur.x - b.min.x
+                        let px_max = b.max.x - cur.x
+                        let pz_min = cur.z - b.min.z
+                        let pz_max = b.max.z - cur.z
+                        let m = std.f32.min(std.f32.min(px_min, px_max), std.f32.min(pz_min, pz_max))
+                        if m == px_min {
+                            cur.x = b.min.x - radius
+                        } else if m == px_max {
+                            cur.x = b.max.x + radius
+                        } else if m == pz_min {
+                            cur.z = b.min.z - radius
+                        } else {
+                            cur.z = b.max.z + radius
+                        }
+                    }
+                }
+            }
+            i += 1u64
+        }
+        pass += 1u64
+    }
+    (cur, hit_wall)
+}
+
+// O2 Camera Occlusion Raycast (1 bounded segment vs AABB, zero allocations, zero-div guarded)
+pub fn ray_aabb_segment_t(origin: Vec3, delta: Vec3, b: Aabb) -> Option<f32> {
+    if !origin.is_finite() || !delta.is_finite() || !b.min.is_finite() || !b.max.is_finite() {
+        return .None
+    }
+    let t_min: f32 = 0.0f32
+    let t_max: f32 = 1.0f32
+
+    // X slab
+    if std.f32.abs(delta.x) < 1.0e-7f32 {
+        if origin.x < b.min.x || origin.x > b.max.x {
+            return .None
+        }
+    } else {
+        let inv_x = 1.0f32 / delta.x
+        let tx0 = (b.min.x - origin.x) * inv_x
+        let tx1 = (b.max.x - origin.x) * inv_x
+        let lo_x = std.f32.min(tx0, tx1)
+        let hi_x = std.f32.max(tx0, tx1)
+        t_min = std.f32.max(t_min, lo_x)
+        t_max = std.f32.min(t_max, hi_x)
+        if t_min > t_max {
+            return .None
+        }
+    }
+
+    // Y slab
+    if std.f32.abs(delta.y) < 1.0e-7f32 {
+        if origin.y < b.min.y || origin.y > b.max.y {
+            return .None
+        }
+    } else {
+        let inv_y = 1.0f32 / delta.y
+        let ty0 = (b.min.y - origin.y) * inv_y
+        let ty1 = (b.max.y - origin.y) * inv_y
+        let lo_y = std.f32.min(ty0, ty1)
+        let hi_y = std.f32.max(ty0, ty1)
+        t_min = std.f32.max(t_min, lo_y)
+        t_max = std.f32.min(t_max, hi_y)
+        if t_min > t_max {
+            return .None
+        }
+    }
+
+    // Z slab
+    if std.f32.abs(delta.z) < 1.0e-7f32 {
+        if origin.z < b.min.z || origin.z > b.max.z {
+            return .None
+        }
+    } else {
+        let inv_z = 1.0f32 / delta.z
+        let tz0 = (b.min.z - origin.z) * inv_z
+        let tz1 = (b.max.z - origin.z) * inv_z
+        let lo_z = std.f32.min(tz0, tz1)
+        let hi_z = std.f32.max(tz0, tz1)
+        t_min = std.f32.max(t_min, lo_z)
+        t_max = std.f32.min(t_max, hi_z)
+        if t_min > t_max {
+            return .None
+        }
+    }
+
+    if t_min >= 0.0f32 && t_min <= 1.0f32 {
+        return .Some(t_min)
+    }
+    .None
+}
+
+// Single-ray camera occlusion pull-in against solid colliders (opengame-world-physics: budgeted ray)
+pub fn camera_occlusion_pull_in(pivot: Vec3, ideal: Vec3, colliders: [Aabb], min_t: f32) -> Vec3 {
+    if !pivot.is_finite() || !ideal.is_finite() || !std.f32.is_finite(min_t) {
+        return if pivot.is_finite() { pivot } else { Vec3.zero() }
+    }
+    let delta = Vec3.sub(ideal, pivot)
+    let seg_len = delta.len()
+    if seg_len <= 1.0e-4f32 {
+        return ideal
+    }
+    let best_t: f32 = 1.0f32
+    let n = colliders.len()
+    let i: u64 = 0u64
+    while i < n {
+        match ray_aabb_segment_t(pivot, delta, colliders[i]) {
+            .Some(t_hit) => {
+                if t_hit > 0.02f32 && t_hit < best_t {
+                    best_t = t_hit
+                }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+    if best_t < 1.0f32 {
+        let pulled = std.f32.clamp(best_t - (CAM_OCCLUSION_CLEARANCE / seg_len), min_t, 1.0f32)
+        return Vec3.lerp(pivot, ideal, pulled)
+    }
+    ideal
+}
+
+// Sub-stepped bounded cylinder-vs-AABB wall slide (prevents fast roll/Epona tunneling & corner pops)
+pub fn resolve_wall_slide_bounded(
+    prev_pos: Vec3,
+    target_pos: Vec3,
+    radius: f32,
+    height: f32,
+    colliders: [Aabb],
+    skip_idx: i32,
+) -> (Vec3, bool) {
+    if !prev_pos.is_finite() || !target_pos.is_finite() || !std.f32.is_finite(radius) || !std.f32.is_finite(height) {
+        return (Vec3.zero(), false)
+    }
+    let dx_tot = target_pos.x - prev_pos.x
+    let dz_tot = target_pos.z - prev_pos.z
+    let dist = std.f32.hypot(dx_tot, dz_tot)
+    let step_cap = std.f32.max(0.10f32, radius * 0.45f32)
+    let raw_steps = (std.f32.ceil(dist / step_cap)).to_i32_sat()
+    let steps = std.num.clamp(raw_steps, 1i32, 4i32)
+    let inv_steps = 1.0f32 / steps.to_f32()
+    let step_len = dist * inv_steps
+    let step_dir_x = if dist > 1.0e-6f32 { dx_tot / dist } else { 0.0f32 }
+    let step_dir_z = if dist > 1.0e-6f32 { dz_tot / dist } else { 0.0f32 }
+    let depen_rem: f32 = LINK_MAX_DEPEN_FRAME
+    let cur = Vec3.new(prev_pos.x, target_pos.y, prev_pos.z)
+    let hit_any = false
+    let r2 = radius * radius
+    let n = colliders.len()
+
+    let s: i32 = 0i32
+    while s < steps {
+        let step_start_x = cur.x + dx_tot * inv_steps
+        let step_start_z = cur.z + dz_tot * inv_steps
+        cur.x = step_start_x
+        cur.z = step_start_z
+
+        let pass: u64 = 0u64
+        while pass < 2u64 {
+            let i: u64 = 0u64
+            while i < n {
+                if skip_idx < 0i32 || i != skip_idx.to_u64() {
+                    let b = colliders[i]
+                    if b.min.is_finite() && b.max.is_finite()
+                        && cur.y + height > b.min.y && cur.y + 0.25f32 < b.max.y {
+                        let cx = std.f32.clamp(cur.x, b.min.x, b.max.x)
+                        let cz = std.f32.clamp(cur.z, b.min.z, b.max.z)
+                        let dx = cur.x - cx
+                        let dz = cur.z - cz
+                        let d2 = dx * dx + dz * dz
+                        if d2 < r2 {
+                            hit_any = true
+                            if d2 > 1.0e-8f32 {
+                                let d = std.f32.sqrt(d2)
+                                let push = (radius - d) / d
+                                cur.x += dx * push
+                                cur.z += dz * push
+                            } else {
+                                let px_min = cur.x - b.min.x
+                                let px_max = b.max.x - cur.x
+                                let pz_min = cur.z - b.min.z
+                                let pz_max = b.max.z - cur.z
+                                let m = std.f32.min(std.f32.min(px_min, px_max), std.f32.min(pz_min, pz_max))
+                                if m == px_min {
+                                    cur.x = b.min.x - radius
+                                } else if m == px_max {
+                                    cur.x = b.max.x + radius
+                                } else if m == pz_min {
+                                    cur.z = b.min.z - radius
+                                } else {
+                                    cur.z = b.max.z + radius
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1u64
+            }
+            pass += 1u64
+        }
+
+        // Bound per-frame depenetration unconditionally across all dist & substeps while preserving normal wall blocking
+        let corr_x = cur.x - step_start_x
+        let corr_z = cur.z - step_start_z
+        let corr_len = std.f32.hypot(corr_x, corr_z)
+        if corr_len > 1.0e-6f32 {
+            let block_mag = if dist > 1.0e-6f32 {
+                std.f32.clamp(-(corr_x * step_dir_x + corr_z * step_dir_z), 0.0f32, step_len)
+            } else {
+                0.0f32
+            }
+            let cap = if step_len <= LINK_MAX_DEPEN_FRAME {
+                std.f32.min(LINK_MAX_DEPEN_FRAME, block_mag + depen_rem)
+            } else {
+                block_mag + depen_rem
+            }
+            let applied = if corr_len > cap {
+                let sc = cap / corr_len
+                cur.x = step_start_x + corr_x * sc
+                cur.z = step_start_z + corr_z * sc
+                cap
+            } else {
+                corr_len
+            }
+            let used_depen = std.f32.max(0.0f32, applied - block_mag)
+            depen_rem = std.f32.max(0.0f32, depen_rem - used_depen)
+        }
+        s += 1i32
+    }
+    (cur, hit_any)
+}
+
+// Unified flat, elevated & sloped ground query across RuntimeSlabs (returns y, normal, flags, found)
+pub fn query_slab_ground(px: f32, pz: f32, cur_y: f32, slabs: [RuntimeSlab]) -> (f32, Vec3, u8, bool) {
+    let best_y: f32 = -1000.0f32
+    let best_n = Vec3.new(0.0f32, 1.0f32, 0.0f32)
+    let best_flags: u8 = SURF_NORMAL
+    let found = false
+    let max_step = cur_y + LINK_STEP_HEIGHT + 0.03f32
+    let n = slabs.len()
+    let i: u64 = 0u64
+    while i < n {
+        let s = slabs[i]
+        if s.active && px >= s.min_x && px <= s.max_x && pz >= s.min_z && pz <= s.max_z {
+            let y = s.y0 + (px - s.min_x) * s.slope_x + (pz - s.min_z) * s.slope_z
+            if std.f32.is_finite(y) && y <= max_step && (!found || y > best_y) {
+                best_y = y
+                best_n = Vec3.new(-s.slope_x, 1.0f32, -s.slope_z).normalize()
+                best_flags = s.surface_flags
+                found = true
+            }
+        }
+        i += 1u64
+    }
+    if found {
+        return (best_y, best_n, best_flags, true)
+    }
+    (0.0f32, Vec3.new(0.0f32, 1.0f32, 0.0f32), SURF_NORMAL, false)
+}
+
+// Tree trunk circle resolution (returns resolved pos and hit tree index or -1)
+pub fn resolve_tree_circles(pos: Vec3, radius: f32, trees: [RuntimeTree]) -> (Vec3, i32) {
+    if !pos.is_finite() {
+        return (pos, -1i32)
+    }
+    let cur = pos
+    let hit_idx: i32 = -1i32
+    let n = trees.len()
+    let i: u64 = 0u64
+    while i < n {
+        let t = trees[i]
+        let min_d = radius + t.radius
+        let dx = cur.x - t.x
+        let dz = cur.z - t.z
+        let d2 = dx * dx + dz * dz
+        if d2 < min_d * min_d {
+            hit_idx = i.to_i32()
+            if d2 > 1.0e-8f32 {
+                let d = std.f32.sqrt(d2)
+                let push = (min_d - d) / d
+                cur.x += dx * push
+                cur.z += dz * push
+            } else {
+                cur.z += min_d
+            }
+        }
+        i += 1u64
+    }
+    (cur, hit_idx)
+}
+

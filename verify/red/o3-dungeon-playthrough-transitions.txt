@@ -1,0 +1,16 @@
+# Seeded defect red-proof for o3-dungeon-playthrough-transitions
+# Defect: Default uninitialized Water Temple height to WATER_LEVEL_LOW instead of WATER_LEVEL_HIGH in dungeon_get_water_level (dungeons.blood)
+# Command: (PATH="$HOME/.blood/bin:$PATH" BLOOD_NO_VERDICT_CACHE=1 blood test -k "o3_trans_") || { echo "FAIL o3-dungeon-playthrough-transitions check_failed"; exit 1; }
+query-v2 test scope=workspace
+ocarina.core.o3_trans_live_controller_input_ocarina_hud_and_barred_doors (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o3_trans_live_controller_input_ocarina_hud_and_barred_doors (ocarina_core/tests/dungeon_dag_tests.blood:1029)
+0 != 2
+
+  rerun: blood test ocarina.core.o3_trans_live_controller_input_ocarina_hud_and_barred_doors --engine native
+ocarina.core.o3_trans_water_temple_6_keys_3_levels_and_hidden_central_pillar_key (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in ocarina_core:ocarina.core.o3_trans_water_temple_6_keys_3_levels_and_hidden_central_pillar_key (ocarina_core/tests/dungeon_dag_tests.blood:538)
+0 != 2
+
+  rerun: blood test ocarina.core.o3_trans_water_temple_6_keys_3_levels_and_hidden_central_pillar_key --engine native
+listed=0 picked=7 executed=7 passed=5 failed=2 skipped=0 refused=0
+FAIL o3-dungeon-playthrough-transitions check_failed

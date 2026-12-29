@@ -1,0 +1,12 @@
+# Seeded defect red-proof for o6-audio-haptics-postcondition
+# Defect: Set navigator.audioSession.type to 'ambient' instead of 'playback' in web/audio.js
+# Command: (PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright ./tests/run_e2e.sh --web-only --tier 1 --feature 39) || { echo "FAIL o6-audio-haptics-postcondition check_failed"; exit 1; }
+PASS T1-F39-01 (4244.8 ms)
+FAIL T1-F39-02 — iOS navigator.audioSession.type='playback' must be set before AudioContext creation: [{'type': 'ambient', 'beforeAudioContext': True}, {'type': 'ambient', 'beforeAudioContext': True}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}, {'type': 'ambient', 'beforeAudioContext': False}]
+PASS T1-F39-03 (2794.58 ms)
+PASS T1-F39-04 (2050.65 ms)
+PASS T1-F39-05 (3443.04 ms)
+
+Layer 3 Web Summary: executed=5 passed=4 failed=1 skipped=0 (14917.42 ms)
+Epistemic Tags: mobile_execution=EMULATED audio_review=MEASURED_ONLY_NO_HUMAN_LISTENER motion_review=STILLS_AND_STEPPED_ONLY
+FAIL o6-audio-haptics-postcondition check_failed
