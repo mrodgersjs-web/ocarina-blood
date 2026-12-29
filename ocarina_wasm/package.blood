@@ -1,9 +1,0 @@
-Package {
-    name: "ocarina_wasm"
-    caps: []
-    test_caps: []
-    deps: [
-        Dep { name: "ocarina_core", source: .Path { path: "../ocarina_core" }, caps: [] },
-    ]
-    ffi: Ffi { symbols: ["ocarina_*"] }
-}
